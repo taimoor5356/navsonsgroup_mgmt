@@ -528,7 +528,13 @@
             return tesseractWorkerPromise;
         }
 
-        function extractPlateGuess(rawText) {
+        // Letters and digits can each be 1-4 characters (e.g. "A-3", "AA-55",
+        // "AAAA-4344") — don't assume a fixed 2-3/2-4 length. Note: matching
+        // this loosely against noisy raw text alone is what previously caused
+        // frequent wrong detections (almost any stray fragment matches a
+        // 1-char/1-digit pattern) — see extractPlateGuess below for how this
+        // is now gated by OCR confidence instead.
+        function matchPlatePattern(rawText) {
             // Some Pakistani plates use a decorative "." between the letters and
             // digits (e.g. "RIW . 1392") — drop it before matching so it doesn't
             // break the pattern.
@@ -536,8 +542,6 @@
             var candidates = [];
             var m;
 
-            // Letters and digits can each be 1-4 characters (e.g. "A-3", "AA-55",
-            // "AAAA-4344") — don't assume a fixed 2-3/2-4 length.
             var letterFirstRe = /([A-Z]{1,4})[\s-]*(\d{1,4})/g;
             while ((m = letterFirstRe.exec(text)) !== null) {
                 candidates.push(m[1] + '-' + m[2]);
@@ -560,6 +564,35 @@
             return candidates[0];
         }
 
+        function extractPlateGuess(ocrResult) {
+            var words = (ocrResult && ocrResult.data && ocrResult.data.words) || [];
+
+            if (words.length) {
+                // Only trust words Tesseract itself was reasonably confident
+                // about — with the 1-4 char pattern above, almost any stray
+                // fragment of noise (chrome reflections, other badges) can
+                // match, so confidence is what actually keeps this accurate.
+                // Try a high threshold first, then relax it a little rather
+                // than falling straight through to unfiltered text.
+                var thresholds = [70, 55];
+                for (var i = 0; i < thresholds.length; i++) {
+                    var confidentText = words
+                        .filter(function (w) { return w.confidence >= thresholds[i]; })
+                        .map(function (w) { return w.text; })
+                        .join(' ');
+                    var guess = matchPlatePattern(confidentText);
+                    if (guess) {
+                        return guess;
+                    }
+                }
+                return null;
+            }
+
+            // No word-level confidence data available for some reason — fall
+            // back to the raw recognized text rather than failing outright.
+            return matchPlatePattern(ocrResult && ocrResult.data && ocrResult.data.text);
+        }
+
         function runPlateOcr(fileOrBlob) {
             var $status = $('#plate-ocr-status');
             var $regNumber = $('#vehicle-registration-number');
@@ -573,10 +606,12 @@
 
             getTesseractWorker()
                 .then(function (worker) {
-                    return worker.recognize(fileOrBlob);
+                    // { blocks: true } is what makes Tesseract.js populate
+                    // per-word confidence scores instead of only flat text.
+                    return worker.recognize(fileOrBlob, {}, { blocks: true });
                 })
                 .then(function (result) {
-                    var guess = extractPlateGuess(result?.data?.text);
+                    var guess = extractPlateGuess(result);
                     if (guess && !$regNumber.val()) {
                         $regNumber.val(guess);
                         $status.removeClass('text-muted').addClass('text-success')
