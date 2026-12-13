@@ -24,19 +24,20 @@
         <label class="form-label" for="user-address">User Address</label>
         <div class="input-group input-group-merge">
             <span class="input-group-text"><i class="bx bx-trip"></i></span>
-            <input type="text" name="user_address" value="{{isset($record) ? $record->address : ''}}" id="user-address" class="form-control" placeholder="Enter User Address" aria-label="ghouri town" aria-describedby="user-address2">
+            <input type="text" name="user_address" value="{{isset($record) ? ($record->user_address?->name ?? $record->address) : ''}}" id="user-address" class="form-control" placeholder="Enter User Address" aria-label="ghouri town" aria-describedby="user-address2">
         </div>
     </div>
+    @if (!empty($roles))
+    {{-- Role is chosen when creating an employee; it isn't changed on edit. --}}
     <div class="mb-3 col-md-6 col-12">
         <label class="form-label" for="user-role">User Role</label>
         <select name="role_id" id="role-id" class="form-control">
-            @if (!empty($roles))
-                @foreach($roles as $role)
-                    <option value="{{ $role->id }}">{{ $role->name }}</option>
-                @endforeach
-            @endif
+            @foreach($roles as $role)
+                <option value="{{ $role->id }}">{{ $role->name }}</option>
+            @endforeach
         </select>
     </div>
+    @endif
 </div>
 
 @section('_scripts')

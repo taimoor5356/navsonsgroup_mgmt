@@ -68,7 +68,7 @@ class UserController extends Controller
                 $btns = '
                     <div class="actionb-btns-menu d-flex justify-content-center">';
                     if ($trashed == null) {
-                        $btns .= '<a class="btn btns m-0 p-1" data-user-id="'.$row->id.'" href="customers/edit/">
+                        $btns .= '<a class="btn btns m-0 p-1" data-user-id="'.$row->id.'" href="'.route('admin.users.edit', $row->id).'">
                                 <i class="align-middle text-primary" data-feather="edit">
                                 </i>
                             </a>
@@ -78,7 +78,7 @@ class UserController extends Controller
                             </a>
                         </div>';
                     } else {
-                        $btns.= '<a class="btn btns m-0 p-1" href="restore/' . $row->id . '">
+                        $btns.= '<a class="btn btns m-0 p-1" href="' . route('admin.users.restore', $row->id) . '">
                                 <i class="align-middle text-success" data-feather="refresh-cw">
                                 </i>
                             </a>
@@ -175,7 +175,7 @@ class UserController extends Controller
     {
         //
         $data['header_title'] = 'Edit User Details';
-        $data['record'] = User::with('vehicles.services')->where('id', $id)->first();
+        $data['record'] = User::with('user_address')->findOrFail($id);
         return view('admin.users.edit', $data);
     }
 
@@ -184,76 +184,38 @@ class UserController extends Controller
      */
     public function update(Request $request, $id)
     {
-        //
+        // Edit a customer's / employee's own details. (This previously held a
+        // copy of an old service-creation routine that validated vehicle and
+        // charge fields this form never sends, so every save failed.)
+        $user = User::with('user_address')->findOrFail($id);
+
         $request->validate([
-            // 'vehicle_name' => 'required|string',
-            'vehicle_registration_number' => 'required|string',
-            'service_type' => 'required|integer',
-            'charges' => 'required|integer'
+            'user_name'    => 'required|string|max:255',
+            'user_email'   => 'nullable|string|max:255|unique:users,email,' . $user->id,
+            'user_phone'   => 'nullable|string|max:20',
+            'user_address' => 'nullable|string|max:255',
         ]);
 
-        DB::beginTransaction();
-
         try {
-            $vehicleRegNo = $request->vehicle_registration_number;
-            $vehicle = Vehicle::where('registration_number', $vehicleRegNo)->first();
-            $user = null;
-            if ($vehicle) {
-                // Vehicle exists
-                // Vehicle has no user assigned, try to find user by email
-                $user = User::where('id', $vehicle->user_id)->first();
-                if (!$vehicle->user_id) {
-                    if (!$user) {
-                        $user = User::create([
-                            'name' => !empty($request->customer_name) ? strtolower($request->customer_name) : 'new_user',
-                            'email' => !empty($request->customer_email) ? $request->customer_email : (!empty($request->customer_name) ? $request->customer_name.'@test.com' : 'new_user'.$vehicleRegNo.'@test.com'),
-                            'phone' => !empty($request->customer_phone) ? $request->customer_phone : null,
-                            'address' => !empty($request->customer_address) ? strtolower($request->customer_address) : null,
-                            'user_type' => 3,
-                            'is_active' => 1,
-                            'password' => Hash::make('12345678'),
-                        ]);
-                    }
-                    $vehicle->update(['user_id' => $user->id]);
-                }
-                $user->assignRole('customer');
-            } else {
-                // Vehicle does not exist, create user and vehicle
-                $user = User::create([
-                    'name' => !empty($request->customer_name) ? strtolower($request->customer_name) : 'new_user',
-                    'email' => !empty($request->customer_email) ? $request->customer_email : 'new_user_' . $vehicleRegNo . '@test.com',
-                    'phone' => !empty($request->customer_phone) ? $request->customer_phone : null,
-                    'address' => !empty($request->customer_address) ? strtolower($request->customer_address) : null,
-                    'user_type' => 3,
-                    'is_active' => 1,
-                    'password' => Hash::make('12345678'),
-                ]);
-                $user->assignRole('customer');
-                $vehicle = Vehicle::create([
-                    'name' => strtolower($request->vehicle_name),
-                    'user_id' => $user->id,
-                    'registration_number' => strtolower($vehicleRegNo),
-                ]);
+            $user->name = $request->user_name;
+            // Many older customers have placeholder emails; leaving the field
+            // blank keeps the current one (the column can't be empty).
+            if ($request->filled('user_email')) {
+                $user->email = $request->user_email;
             }
+            $user->phone = $request->user_phone;
 
-            // Always create car wash service entry
-            Service::create([
-                'vehicle_id' => $vehicle->id,
-                'service_type_id' => $request->service_type,
-                'diesel' => $request->filled('diesel') ? 1 : 0,
-                'polish' => $request->filled('polish') ? 1 : 0,
-                'charges' => $request->charges ?? 0,
-                'discount' => $request->discount ?? 0,
-                'discount_reason' => strtolower($request->discount_reason) ?? null,
-                'collected_amount' => $request->collected_amount ?? 0,
-                'payment_mode_id' => $request->payment_mode_id ?? 0,
-            ]);
+            $address = strtolower(trim((string) $request->user_address));
+            // The services form shows the linked suggested address first; if
+            // the address was changed here, drop that link so the new text shows.
+            if ($user->user_address && strtolower($user->user_address->name) !== $address) {
+                $user->user_address_id = null;
+            }
+            $user->address = $address !== '' ? $address : null;
+            $user->save();
 
-            DB::commit();
-
-            return redirect()->back()->with('success', 'Entry added successfully');
+            return redirect()->back()->with('success', 'Details updated successfully');
         } catch (\Exception $e) {
-            DB::rollBack();
             ErrorLog::create([
                 'error' => $e->getMessage()
             ]);

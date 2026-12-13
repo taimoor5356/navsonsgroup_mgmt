@@ -85,6 +85,9 @@
       </ul>
     </li>
 
+    {{-- Inventory menu hidden: there is no inventory feature yet (no routes,
+         pages or tables), so its Items / Categories links only led to 404s.
+         Restore this block once inventory pages exist.
     <li class="menu-item @if(Request::url() == url('admin/inventory/list') || Request::url() == url('admin/inventory/create')) active open @endif">
       <a href="javascript:void(0);" class="menu-link menu-toggle">
         <i class="menu-icon tf-icons bx bx-box"></i>
@@ -103,6 +106,7 @@
         </li>
       </ul>
     </li>
+    --}}
     <!-- <li class="menu-item @if(Request::url() == url('admin/expenses/list') || Request::url() == url('admin/expenses/create') || Request::segment(2) == 'expenses') active @endif">
       <a href="{{url('admin/expenses/list')}}" class="menu-link">
         <i class="menu-icon tf-icons bx bx-cut"></i>
