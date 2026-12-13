@@ -451,6 +451,7 @@
                     <!-- Plate guide: only the area inside this box is OCR'd -->
                     <div id="plate-guide" class="plate-guide d-none"><span>Fit the number plate inside the box</span></div>
                 </div>
+                <div class="small text-muted mt-2 d-none" id="camera-status"></div>
                 <div class="alert alert-danger mt-2 d-none" id="camera-error"></div>
             </div>
             <div class="modal-footer justify-content-center">
@@ -778,24 +779,107 @@
                 plateCrop = { x: 0.1, y: (1 - gh / ph) / 2, w: 0.8, h: gh / ph };
             }
 
-            function startCamera() {
-                var video = document.getElementById('camera-video');
-                $('#camera-error').addClass('d-none').text('');
+            // Camera start-up. Some phones accept a resolution request and then
+            // deliver only black frames, and overlapping requests (open/switch/
+            // close quickly) can leave the camera held by a stale stream. So:
+            // ignore stale requests, start playback explicitly, and if no
+            // picture arrives within a few seconds retry with simpler requests.
+            var cameraRequestId = 0;
+            var cameraWatchdog = null;
+
+            function cameraConstraints(attempt) {
+                if (attempt === 0) {
+                    // 720p is plenty for plates and supported by practically every camera.
+                    return { video: { facingMode: { ideal: cameraFacingMode }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false };
+                }
+                if (attempt === 1) {
+                    return { video: { facingMode: { ideal: cameraFacingMode } }, audio: false };
+                }
+                return { video: true, audio: false };
+            }
+
+            function setCameraStatus(text) {
+                $('#camera-status').toggleClass('d-none', !text).text(text || '');
+            }
+
+            function showCameraError(message) {
+                setCameraStatus('');
+                $('#camera-error').removeClass('d-none').empty()
+                    .append($('<div>').text(message))
+                    .append($('<button type="button" class="btn btn-sm btn-outline-danger mt-2" id="camera-fallback-btn">')
+                        .text('Use the phone camera app instead'));
+            }
+
+            function cancelCamera() {
+                cameraRequestId++;
+                clearTimeout(cameraWatchdog);
                 stopCameraStream();
+            }
+
+            function startCamera(attempt) {
+                attempt = attempt || 0;
+                cancelCamera();
+                var requestId = cameraRequestId;
+                var video = document.getElementById('camera-video');
+                video.srcObject = null;
+                $('#camera-error').addClass('d-none').empty();
                 resetCameraModalButtons();
-                navigator.mediaDevices.getUserMedia({
-                    // Ask for a high resolution: plate characters need pixels.
-                    video: { facingMode: cameraFacingMode, width: { ideal: 1920 }, height: { ideal: 1080 } },
-                    audio: false
-                })
+                setCameraStatus('Starting camera...');
+
+                navigator.mediaDevices.getUserMedia(cameraConstraints(attempt))
                     .then(function (stream) {
+                        if (requestId !== cameraRequestId) {
+                            stream.getTracks().forEach(function (track) { track.stop(); });
+                            return;
+                        }
                         cameraStream = stream;
                         video.srcObject = stream;
+                        var playing = video.play();
+                        if (playing && playing.catch) {
+                            playing.catch(function () {});
+                        }
+                        cameraWatchdog = setTimeout(function () {
+                            if (requestId !== cameraRequestId || video.videoWidth) {
+                                return;
+                            }
+                            if (attempt < 2) {
+                                startCamera(attempt + 1);
+                            } else {
+                                showCameraError('The camera did not start. Close other apps or tabs using the camera and try again.');
+                            }
+                        }, 3500);
                     })
                     .catch(function (err) {
-                        $('#camera-error').removeClass('d-none').text('Could not access camera: ' + err.message);
+                        if (requestId !== cameraRequestId) {
+                            return;
+                        }
+                        var denied = err && (err.name === 'NotAllowedError' || err.name === 'SecurityError');
+                        if (!denied && attempt < 2) {
+                            startCamera(attempt + 1);
+                            return;
+                        }
+                        showCameraError(denied
+                            ? 'Camera permission was denied. Allow camera access for this site in the browser settings.'
+                            : 'Could not access camera: ' + ((err && err.message) || err));
                     });
             }
+
+            $('#camera-video').on('loadedmetadata playing', function () {
+                if (this.videoWidth) {
+                    setCameraStatus('');
+                }
+            });
+
+            // Fallback: the phone's own camera app through the file input.
+            $(document).on('click', '#camera-fallback-btn', function () {
+                var target = cameraTargetInputId;
+                cancelCamera();
+                bootstrap.Modal.getOrCreateInstance(document.getElementById('camera-capture-modal')).hide();
+                var input = document.getElementById(target === PLATE_SCAN ? 'plate-photo-input' : target);
+                if (input) {
+                    input.click();
+                }
+            });
 
             function openCamera(target) {
                 cameraTargetInputId = target;
@@ -828,7 +912,8 @@
             $(window).on('resize orientationchange', layoutPlateGuide);
 
             $('#camera-capture-modal').on('hidden.bs.modal', function () {
-                stopCameraStream();
+                cancelCamera();
+                setCameraStatus('');
                 $('#plate-guide').addClass('d-none');
             });
 
@@ -840,6 +925,9 @@
             $(document).on('click', '#camera-capture-shot-btn', function () {
                 var video = document.getElementById('camera-video');
                 var canvas = document.getElementById('camera-canvas');
+                if (!video.videoWidth) {
+                    return; // no picture yet: don't capture a black frame
+                }
                 layoutPlateGuide();
                 capturedPlateCrop = plateCrop;
                 canvas.width = video.videoWidth;
