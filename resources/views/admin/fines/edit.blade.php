@@ -8,14 +8,14 @@
     @include('_messages')
     <div class="row">
         <div class="col-xl">
-            <form method="POST" action="{{url('admin/expenses/update', [$record->id])}}">
+            <form method="POST" action="{{ route('admin.fines.update', $record->id) }}">
                 <div class="card mb-4">
                     <div class="card-header d-flex justify-content-between align-items-center">
                         <h5 class="mb-0">Edit Expense</h5>
                     </div>
                     <div class="card-body">
                             @csrf
-                            @include('admin.expenses._form')
+                            @include('admin.fines._form')
                     </div>
                     @if (Auth::user()->hasRole(['admin', 'manager']))
                     <div class="card-footer">

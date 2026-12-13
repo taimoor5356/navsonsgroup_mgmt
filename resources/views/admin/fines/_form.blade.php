@@ -1,48 +1,51 @@
+{{-- A fine is charged to an employee for a customer's vehicle that came back
+     with a complaint. $employees and $vehicles come from FineController. --}}
 <div class="row">
     <div class="mb-3 col-md-4 col-12">
-        <label class="form-label" for="user_id">Select User</label>
-        <select name="user_id" id="user-id" class="form-control">
-            <option value="" selected disabled>Select User</option>
-            @foreach (\App\Models\User::where('user_type', 5)->get() as $user)
-                <option value="{{$user->id}}" @isset($record){{$user->id == $record->user_id ? 'selected' : ''}}@endisset>{{$user->name}}</option>
+        <label class="form-label" for="fine-user-id">Employee</label>
+        <select name="user_id" id="fine-user-id" class="form-control @error('user_id') is-invalid @enderror" required>
+            <option value="" disabled {{ old('user_id', $record->user_id ?? '') ? '' : 'selected' }}>Select Employee</option>
+            @foreach ($employees as $employee)
+                <option value="{{ $employee->id }}" {{ (string) old('user_id', $record->user_id ?? '') === (string) $employee->id ? 'selected' : '' }}>{{ ucwords($employee->name) }}</option>
             @endforeach
         </select>
+        @error('user_id')<div class="invalid-feedback">{{ $message }}</div>@enderror
     </div>
     <div class="mb-3 col-md-4 col-12">
-        <label class="form-label" for="vehicle_id">Select Vehicle</label>
-        <select name="vehicle_id" id="user-id" class="form-control">
-            <option value="" selected disabled>Select Vehicle</option>
-            @if (!empty($vehicles))
-            @foreach ($vehicles as $vehicle)
-                <option value="{{$vehicle->vehicle_id}}" @isset($record){{$vehicle->vehicle_id == $record->vehicle_id ? 'selected' : ''}}@endisset>{{$vehicle->vehicle?->registration_number}} ({{$vehicle->vehicle?->name}})</option>
+        <label class="form-label" for="fine-user-vehicle-id">Vehicle <small class="text-muted">(with a complaint)</small></label>
+        <select name="user_vehicle_id" id="fine-user-vehicle-id" class="form-control @error('user_vehicle_id') is-invalid @enderror" required>
+            <option value="" disabled {{ old('user_vehicle_id', $record->user_vehicle_id ?? '') ? '' : 'selected' }}>Select Vehicle</option>
+            @foreach ($vehicles as $userVehicle)
+                <option value="{{ $userVehicle->id }}" {{ (string) old('user_vehicle_id', $record->user_vehicle_id ?? '') === (string) $userVehicle->id ? 'selected' : '' }}>
+                    {{ strtoupper($userVehicle->registration_number) }}{{ $userVehicle->vehicle ? ' (' . ucwords($userVehicle->vehicle->name) . ')' : '' }}
+                </option>
             @endforeach
-            @endif
         </select>
+        @error('user_vehicle_id')<div class="invalid-feedback">{{ $message }}</div>@enderror
+        @if ($vehicles->isEmpty())
+            <small class="text-muted">No vehicles have a complaint recorded yet.</small>
+        @endif
     </div>
     <div class="mb-3 col-md-4 col-12">
         <label class="form-label" for="amount">Amount</label>
         <div class="input-group input-group-merge">
             <span id="amount2" class="input-group-text"><i class="bx bx-money"></i></span>
-            <input type="number" value="{{isset($record) ? $record->amount : ''}}" name="amount" class="form-control" id="amount" placeholder="Enter amount" aria-label="amount" aria-describedby="amount2">
+            <input type="number" step="0.01" min="0" value="{{ old('amount', $record->amount ?? '') }}" name="amount" class="form-control @error('amount') is-invalid @enderror" id="amount" placeholder="Enter amount" aria-describedby="amount2" required>
         </div>
+        @error('amount')<div class="text-danger small">{{ $message }}</div>@enderror
+    </div>
+    <div class="mb-3 col-md-8 col-12">
+        <label class="form-label" for="reason">Reason</label>
+        <div class="input-group input-group-merge">
+            <span id="reason2" class="input-group-text"><i class="bx bx-pencil"></i></span>
+            <input type="text" value="{{ old('reason', $record->reason ?? '') }}" name="reason" class="form-control @error('reason') is-invalid @enderror" id="reason" placeholder="Why the fine was given" aria-describedby="reason2" maxlength="1000" required>
+        </div>
+        @error('reason')<div class="text-danger small">{{ $message }}</div>@enderror
     </div>
     <div class="mb-3 col-md-4 col-12">
-        <label class="form-label" for="description">Description</label>
-        <div class="input-group input-group-merge">
-            <span id="description2" class="input-group-text"><i class="bx bx-pencil"></i></span>
-            <input type="text" value="{{isset($record) ? $record->description : ''}}" name="description" class="form-control" id="description" placeholder="Enter description" aria-label="description" aria-describedby="description2">
-        </div>
-    </div>
-    <div class="mb-3 col-md-4 col-12">
-        <label class="form-label" for="date">Date</label>
-        <div class="input-group input-group-merge">
-            <input type="datetime-local" value="{{isset($record) ? $record->created_at : ''}}" name="date" class="form-control" id="date" placeholder="Enter date" aria-label="description" aria-describedby="description2">
-        </div>
+        <label class="form-label" for="date">Date <small class="text-muted">(optional)</small></label>
+        <input type="datetime-local" name="date" id="date" class="form-control @error('date') is-invalid @enderror"
+            value="{{ old('date', isset($record) && $record->created_at ? \Carbon\Carbon::parse($record->created_at)->format('Y-m-d\TH:i') : '') }}">
+        @error('date')<div class="invalid-feedback">{{ $message }}</div>@enderror
     </div>
 </div>
-
-@section('_scripts')
-<script>
-
-</script>
-@endsection

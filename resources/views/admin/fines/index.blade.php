@@ -11,7 +11,7 @@
                 <h4 class="fw-bold py-3 mb-4"><span class="text-dark fw-light">{{$header_title}}</span></h4>
             </div>
             <div class="butns">
-                <a href="{{url('admin/fines/create')}}" class="btn btn-primary">Add New</a>
+                <a href="{{ route('admin.fines.create') }}" class="btn btn-primary">Add New</a>
             </div>
         </div>
     </div>
@@ -55,7 +55,7 @@ $(document).ready(function() {
             serverSide: true,
             scrollX: true,
             ajax: {
-                url: "{{url('admin/fines/list')}}",
+                url: "{{ route('admin.fines.list') }}",
             },
             pageLength: 100,       // show 100 records
             lengthChange: false,   // hide "Show X entries" dropdown
