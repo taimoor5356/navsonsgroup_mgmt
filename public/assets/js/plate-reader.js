@@ -575,21 +575,61 @@
     ];
 
     /**
-     * Clean single-line images of the plate number: every RENDERS variant for
-     * the more plate-like text polarity, plus one render for the other
-     * polarity if it also looks plate-like. [] if nothing plate-like.
+     * Adaptive (local) threshold, Bradley-Roth style: a pixel is "dark" when
+     * clearly darker than the average of its neighbourhood. Unlike one global
+     * threshold this survives glare and shadows across the plate (a phone
+     * screen held up to a webcam, sun on one side of the plate...).
+     */
+    function adaptiveMasks(gray, w, h) {
+        var W1 = w + 1;
+        var integral = new Float64Array(W1 * (h + 1));
+        for (var y = 0; y < h; y++) {
+            var rowSum = 0;
+            for (var x = 0; x < w; x++) {
+                rowSum += gray[y * w + x];
+                integral[(y + 1) * W1 + x + 1] = integral[y * W1 + x + 1] + rowSum;
+            }
+        }
+        var r = Math.max(8, Math.round(Math.min(w, h) / 6));
+        var dark = new Uint8Array(w * h);
+        var light = new Uint8Array(w * h);
+        for (var yy = 0; yy < h; yy++) {
+            var y0 = Math.max(0, yy - r), y1 = Math.min(h - 1, yy + r);
+            for (var xx = 0; xx < w; xx++) {
+                var x0 = Math.max(0, xx - r), x1 = Math.min(w - 1, xx + r);
+                var sum = integral[(y1 + 1) * W1 + x1 + 1] - integral[y0 * W1 + x1 + 1]
+                    - integral[(y1 + 1) * W1 + x0] + integral[y0 * W1 + x0];
+                var mean = sum / ((x1 - x0 + 1) * (y1 - y0 + 1));
+                var p = yy * w + xx;
+                dark[p] = gray[p] < mean * 0.85 ? 1 : 0;
+                light[p] = gray[p] > mean * 1.15 + 8 ? 1 : 0;
+            }
+        }
+        return { dark: dark, light: light };
+    }
+
+    /**
+     * Clean single-line images of the plate number, or [] if nothing
+     * plate-like. Text is separated from background four ways (global and
+     * adaptive threshold, dark and light text); the two most plate-like get
+     * every RENDERS variant, any others one render.
      */
     function segmentPlate(prep, mode, renders) {
         renders = renders || RENDERS;
         var w = prep.w, h = prep.h, gray = prep.grayData, t = prep.threshold;
         // The plate may fill only part of the guide box, so characters can be fairly small.
         var minCharH = mode === 'plate' ? Math.max(10, h * 0.07) : 10;
+
+        var globalDark = new Uint8Array(w * h);
+        var globalLight = new Uint8Array(w * h);
+        for (var p = 0; p < w * h; p++) {
+            globalDark[p] = gray[p] <= t ? 1 : 0;
+            globalLight[p] = 1 - globalDark[p];
+        }
+        var adaptive = adaptiveMasks(gray, w, h);
+
         var results = [];
-        [true, false].forEach(function (darkText) {
-            var mask = new Uint8Array(w * h);
-            for (var p = 0; p < w * h; p++) {
-                mask[p] = darkText ? (gray[p] <= t ? 1 : 0) : (gray[p] > t ? 1 : 0);
-            }
+        [globalDark, adaptive.dark, globalLight, adaptive.light].forEach(function (mask) {
             var found = findComponents(mask, w, h);
             var rows = pickPlateRows(found.comps, w, h, minCharH);
             if (rows) {
@@ -603,7 +643,7 @@
         results.sort(function (a, b) { return b.score - a.score; });
         var canvases = [];
         results.forEach(function (r, idx) {
-            (idx === 0 ? renders : renders.slice(0, 1)).forEach(function (cfg) {
+            (idx < 2 ? renders : renders.slice(0, 1)).forEach(function (cfg) {
                 canvases.push(renderRows(r.rows, r.labels, w, h, cfg));
             });
         });
@@ -698,6 +738,7 @@
                     };
                     if (opts.debug) {
                         out.debug = {
+                            crop: base.toDataURL('image/jpeg', 0.85),
                             lines: lines.map(function (l) { return l.text.trim() + ' (' + Math.round(l.confidence) + ')'; }),
                             segmented: passes.filter(function (p) { return p.segmented; }).map(function (p) { return p.canvas.toDataURL(); })
                         };

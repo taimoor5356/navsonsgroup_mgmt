@@ -158,6 +158,10 @@
         </div>
         <div class="small d-none mb-1" id="plate-ocr-status"></div>
         <div class="small d-none mb-1" id="plate-suggestions"></div>
+        <div class="small d-none mb-1" id="plate-debug-wrap">
+            <a href="#" id="plate-debug-toggle">What did the scanner see?</a>
+            <div class="d-none border rounded p-2 mt-1" id="plate-debug"></div>
+        </div>
         <input type="file" id="plate-photo-input" class="d-none" accept="image/*" capture="environment">
         <small class="bg-danger text-white rounded p-1 pending-amount d-none">Pending Amount:</small>
     </div>
@@ -517,10 +521,39 @@
             if (!text) {
                 $status.addClass('d-none').text('');
                 showPlateSuggestions([]);
+                showPlateDebug(null);
                 return;
             }
             $status.addClass(kind === 'error' ? 'text-danger' : (kind === 'ok' ? 'text-success' : 'text-muted')).text(text);
         }
+
+        // "What did the scanner see?": the crop that was read, the cleaned-up
+        // characters and the raw readings, to judge (or report) a bad scan.
+        function showPlateDebug(debug) {
+            var $wrap = $('#plate-debug-wrap');
+            var $panel = $('#plate-debug').empty().addClass('d-none');
+            if (!debug) {
+                $wrap.addClass('d-none');
+                return;
+            }
+            $panel.append($('<div class="text-muted">').text('Area read:'));
+            $panel.append($('<img class="img-fluid border mb-2" style="max-height:120px">').attr('src', debug.crop));
+            if (debug.segmented && debug.segmented.length) {
+                $panel.append($('<div class="text-muted">').text('Characters found:'));
+                debug.segmented.slice(0, 2).forEach(function (src) {
+                    $panel.append($('<img class="d-block border mb-1" style="max-height:48px; max-width:100%">').attr('src', src));
+                });
+            } else {
+                $panel.append($('<div class="text-danger mb-1">').text('No row of plate characters found in this area.'));
+            }
+            $panel.append($('<div class="text-muted">').text('Read as: ' + (debug.lines.slice(0, 8).join(' | ') || 'nothing')));
+            $wrap.removeClass('d-none');
+        }
+
+        $(document).on('click', '#plate-debug-toggle', function (e) {
+            e.preventDefault();
+            $('#plate-debug').toggleClass('d-none');
+        });
 
         // Tap-to-use registered numbers close to what was read.
         function showPlateSuggestions(plates) {
@@ -578,8 +611,10 @@
                 return;
             }
 
+            showPlateSuggestions([]);
+            showPlateDebug(null);
             setPlateStatus('info', 'Reading number plate...');
-            PlateReader.read(source, { crop: opts.crop, mode: opts.mode })
+            PlateReader.read(source, { crop: opts.crop, mode: opts.mode, debug: true })
                 .then(function (result) {
                     var plates = result.candidates.map(function (c) { return c.plate; });
                     if (!plates.length) {
@@ -591,6 +626,7 @@
                 })
                 .then(function (res) {
                     var result = res.result, match = res.match;
+                    showPlateDebug(result.debug);
                     // Staff may have typed a number while OCR was running.
                     if (!opts.force && $regNumber.val()) {
                         setPlateStatus();
