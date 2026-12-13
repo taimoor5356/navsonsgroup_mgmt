@@ -1,4 +1,43 @@
 @extends('layout.app')
+@section('_styles')
+<style>
+    /* Rate tables: each price box must fit values like "12000.00". Without a
+       minimum width the browser shrinks columns to their header text, which
+       left the MINI / SEDAN / SUV boxes too narrow to show any digits. */
+    .rates-table th,
+    .rates-table td {
+        padding: .5rem .625rem;
+        vertical-align: middle;
+    }
+    .rates-table th {
+        white-space: nowrap;
+    }
+    .rates-table .rate-input,
+    .rates-table .addon-rate-input {
+        min-width: 7.5rem;
+        padding: .45rem .6rem;
+        font-variant-numeric: tabular-nums;
+        -moz-appearance: textfield;
+        appearance: textfield;
+    }
+    .rates-table .rate-input::-webkit-outer-spin-button,
+    .rates-table .rate-input::-webkit-inner-spin-button,
+    .rates-table .addon-rate-input::-webkit-outer-spin-button,
+    .rates-table .addon-rate-input::-webkit-inner-spin-button {
+        -webkit-appearance: none;
+        margin: 0;
+    }
+    /* Keep the service type visible while scrolling the categories sideways. */
+    .rates-table .sticky-col {
+        position: sticky;
+        left: 0;
+        z-index: 1;
+        background-color: #fff;
+        min-width: 8.5rem;
+        box-shadow: inset -1px 0 0 #d9dee3; /* divider that stays put while scrolling */
+    }
+</style>
+@endsection
 @section('content')
 
 <div class="container-fluid flex-grow-1 container-p-y">
@@ -17,12 +56,12 @@
         </div>
         <div class="card-body">
             <div class="table-responsive">
-                <table class="table table-bordered align-middle">
+                <table class="table table-bordered align-middle rates-table">
                     <thead>
                         <tr>
-                            <th>Service Type</th>
+                            <th class="sticky-col">Service Type</th>
                             @foreach ($categories as $category)
-                                <th style="width: 140px;">{{ $category->name }}</th>
+                                <th>{{ $category->name }}</th>
                             @endforeach
                             @if (Auth::user()->hasRole(['admin', 'manager']))
                             <th style="width: 90px;">Action</th>
@@ -32,7 +71,7 @@
                     <tbody>
                         @forelse ($serviceTypes as $serviceType)
                         <tr class="rate-row" data-service-type-id="{{ $serviceType->id }}">
-                            <td>{{ ucfirst($serviceType->name) }}</td>
+                            <td class="sticky-col fw-medium">{{ ucfirst($serviceType->name) }}</td>
                             @foreach ($categories as $category)
                                 <td>
                                     <input type="number" step="0.01" min="0"
@@ -65,11 +104,11 @@
         </div>
         <div class="card-body">
             <div class="table-responsive">
-                <table class="table table-bordered align-middle">
+                <table class="table table-bordered align-middle rates-table">
                     <thead>
                         <tr>
                             <th>Add-on</th>
-                            <th style="width: 220px;">Price</th>
+                            <th style="width: 220px; min-width: 9rem;">Price</th>
                             @if (Auth::user()->hasRole(['admin', 'manager']))
                             <th style="width: 100px;">Action</th>
                             @endif
