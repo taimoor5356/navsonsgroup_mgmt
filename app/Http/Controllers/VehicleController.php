@@ -100,15 +100,28 @@ class VehicleController extends Controller
     public function searchVehicleByNumber(Request $request)
     {
         if(!empty($request->registration_number)){
-            $vehicleExists = UserVehicle::with([
+            $regNo = strtolower(trim($request->registration_number));
+            $with = [
                 'user.user_address',
                 'vehicle.brand',
                 'services' => function($query) {
                     $query->where('payment_status', 0)
                         ->where('collected_amount', 0);
                 }
-            ])->where('registration_number', strtolower($request->registration_number))
-            ->first();
+            ];
+            $vehicleExists = UserVehicle::with($with)->where('registration_number', $regNo)->first();
+
+            // Fallback: ignore separators, so "LEA 1234", "lea1234" and "LEA.1234"
+            // (typed by hand or read off a plate photo) still find "lea-1234".
+            if (!$vehicleExists) {
+                $compact = preg_replace('/[^a-z0-9]/', '', $regNo);
+                if ($compact !== '') {
+                    $vehicleExists = UserVehicle::with($with)
+                        ->whereRaw("REPLACE(REPLACE(REPLACE(registration_number, '-', ''), ' ', ''), '.', '') = ?", [$compact])
+                        ->first();
+                }
+            }
+
             if (isset($vehicleExists)) {
                 $pendingAmount = $vehicleExists->services->sum('charges');
                 $exists = Service::where('user_vehicle_id', $vehicleExists->id)
@@ -116,10 +129,12 @@ class VehicleController extends Controller
                     ->exists();
 
                 if ($exists) {
-                    // Vehicle already had this service type in the last 24 hours
+                    // Vehicle was serviced in the last 24 hours: still return the
+                    // record so the form fills in, but flag it for a warning.
                     return response()->json([
                         'status' => false,
-                        'data' => [],
+                        'data' => $vehicleExists,
+                        'pending_amount' => $pendingAmount,
                         'msg' => 'already_serviced',
                         'message' => 'This car got serviced in last 24hrs, Please re-check the entries'
                     ]);

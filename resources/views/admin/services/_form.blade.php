@@ -31,6 +31,29 @@
         .form-section-title:not(:first-child) {
             margin-top: .5rem;
         }
+        .camera-stage {
+            position: relative;
+        }
+        .plate-guide {
+            position: absolute;
+            border: 3px solid #71dd37;
+            border-radius: .375rem;
+            box-shadow: 0 0 0 9999px rgba(0, 0, 0, .45);
+            pointer-events: none;
+        }
+        .plate-guide span {
+            position: absolute;
+            left: 0;
+            right: 0;
+            top: calc(100% + .25rem);
+            color: #fff;
+            font-size: .8125rem;
+            text-shadow: 0 1px 2px #000;
+        }
+        .camera-stage-clip {
+            overflow: hidden;
+            border-radius: .375rem;
+        }
         .existing-pic-preview {
             display: block;
             max-height: 90px;
@@ -122,12 +145,19 @@
                 aria-label="va-123"
                 aria-describedby="vehicle-registration-number2" required>
 
+            <!-- Scan number plate with the camera -->
+            <a href="#" id="scan-plate-btn" class="input-group-text" title="Scan number plate">
+                <i class="bx bx-scan"></i>
+            </a>
+
             <!-- Right Search Icon -->
             <a href="#" id="search-vehicle" class="input-group-text bg-primary">
                 <i class="bx bx-search text-white search-button search-icon"></i>
                 <i class="bx bx-loader text-dark search-button loader-icon d-none"></i>
             </a>
         </div>
+        <div class="small d-none mb-1" id="plate-ocr-status"></div>
+        <input type="file" id="plate-photo-input" class="d-none" accept="image/*" capture="environment">
         <small class="bg-danger text-white rounded p-1 pending-amount d-none">Pending Amount:</small>
     </div>
     <div class="mb-3 col-md-6 col-12 position-relative">
@@ -205,7 +235,6 @@
                 <i class="bx bx-camera"></i>
             </button>
         </div>
-        <small class="text-muted d-none" id="plate-ocr-status"></small>
     </div>
 
     <div class="col-12">
@@ -411,8 +440,12 @@
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <div class="modal-body text-center">
-                <video id="camera-video" autoplay playsinline muted style="width:100%; max-height:60vh; background:#000; border-radius:.375rem;"></video>
-                <canvas id="camera-canvas" class="d-none" style="width:100%; max-height:60vh; border-radius:.375rem;"></canvas>
+                <div class="camera-stage camera-stage-clip">
+                    <video id="camera-video" autoplay playsinline muted style="display:block; width:100%; max-height:60vh; background:#000; object-fit:contain;"></video>
+                    <canvas id="camera-canvas" class="d-none" style="display:block; width:100%; max-height:60vh; object-fit:contain;"></canvas>
+                    <!-- Plate guide: only the area inside this box is OCR'd -->
+                    <div id="plate-guide" class="plate-guide d-none"><span>Fit the number plate inside the box</span></div>
+                </div>
                 <div class="alert alert-danger mt-2 d-none" id="camera-error"></div>
             </div>
             <div class="modal-footer justify-content-center">
@@ -426,6 +459,7 @@
 </div>
 
 @section('_scripts')
+<script src="{{ asset('assets/js/plate-reader.js') }}?v={{ @filemtime(public_path('assets/js/plate-reader.js')) }}"></script>
 <script>
     var dieselPrice = parseFloat("{{ (float) ($addonRates['diesel']->price ?? 0) }}");
     var polishPrice = parseFloat("{{ (float) ($addonRates['polish']->price ?? 0) }}");
@@ -469,171 +503,79 @@
         }
 
         // ------------------------------------------------------------------
-        // Auto-read the registration number off the Vehicle Photo using
-        // Tesseract.js — free, open-source OCR that runs entirely client-side
-        // (WASM in the browser), so it costs nothing and needs no server-side
-        // OCR service or binary (this host's shared hosting can't run one
-        // anyway). Loaded lazily from a CDN only once a vehicle photo is
-        // actually supplied, since the library is a multi-MB download.
-        // Accuracy is best-effort: it only fills the field if it isn't
-        // already filled, and staff should always verify/correct the result
-        // rather than trust it blindly — a whole-vehicle photo is a much
-        // harder OCR target than a cropped plate close-up.
+        // Number-plate reading (public/assets/js/plate-reader.js, free
+        // in-browser OCR). Most reliable via the camera's plate guide box,
+        // where only the boxed area is read. A whole-vehicle photo is still
+        // tried, but far less reliably. A detected number goes into the
+        // registration field and is looked up, which fills in the rest of the
+        // form for a vehicle that is already registered.
         // ------------------------------------------------------------------
-        var tesseractLoadPromise = null;
-
-        function loadTesseract() {
-            if (window.Tesseract) {
-                return Promise.resolve();
-            }
-            if (!tesseractLoadPromise) {
-                tesseractLoadPromise = new Promise(function (resolve, reject) {
-                    var script = document.createElement('script');
-                    script.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
-                    script.onload = resolve;
-                    script.onerror = reject;
-                    document.head.appendChild(script);
-                });
-            }
-            return tesseractLoadPromise;
-        }
-
-        // A plain photo of the whole vehicle has the plate as a small part of a
-        // much noisier scene (chrome trim, reflections, other badges/text), so
-        // Tesseract's document-oriented defaults read it poorly. Configuring
-        // the worker explicitly makes a real difference:
-        //  - PSM 11 ("sparse text") looks for isolated text anywhere in the
-        //    frame instead of assuming a structured page layout.
-        //  - A character whitelist stops it from ever guessing symbols/lowercase
-        //    letters that a plate would never contain, which cuts out a lot of
-        //    noise picked up from the rest of the photo.
-        // The worker is created once and reused for subsequent scans.
-        var tesseractWorkerPromise = null;
-
-        function getTesseractWorker() {
-            if (!tesseractWorkerPromise) {
-                tesseractWorkerPromise = loadTesseract()
-                    .then(function () {
-                        return Tesseract.createWorker('eng');
-                    })
-                    .then(function (worker) {
-                        return worker.setParameters({
-                            tessedit_pageseg_mode: '11', // PSM.SPARSE_TEXT
-                            tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -.'
-                        }).then(function () {
-                            return worker;
-                        });
-                    });
-            }
-            return tesseractWorkerPromise;
-        }
-
-        // Letters and digits can each be 1-4 characters (e.g. "A-3", "AA-55",
-        // "AAAA-4344") — don't assume a fixed 2-3/2-4 length. Note: matching
-        // this loosely against noisy raw text alone is what previously caused
-        // frequent wrong detections (almost any stray fragment matches a
-        // 1-char/1-digit pattern) — see extractPlateGuess below for how this
-        // is now gated by OCR confidence instead.
-        function matchPlatePattern(rawText) {
-            // Some Pakistani plates use a decorative "." between the letters and
-            // digits (e.g. "RIW . 1392") — drop it before matching so it doesn't
-            // break the pattern.
-            var text = (rawText || '').toUpperCase().replace(/\./g, ' ').replace(/[^A-Z0-9\s-]/g, ' ');
-            var candidates = [];
-            var m;
-
-            var letterFirstRe = /([A-Z]{1,4})[\s-]*(\d{1,4})/g;
-            while ((m = letterFirstRe.exec(text)) !== null) {
-                candidates.push(m[1] + '-' + m[2]);
-            }
-
-            var digitFirstRe = /(\d{1,4})[\s-]*([A-Z]{1,4})/g;
-            while ((m = digitFirstRe.exec(text)) !== null) {
-                candidates.push(m[2] + '-' + m[1]);
-            }
-
-            if (!candidates.length) {
-                return null;
-            }
-
-            // Prefer the longest combined letters+digits match — more specific,
-            // less likely to be an incidental noise match elsewhere in the photo.
-            candidates.sort(function (a, b) {
-                return b.replace('-', '').length - a.replace('-', '').length;
-            });
-            return candidates[0];
-        }
-
-        function extractPlateGuess(ocrResult) {
-            var words = (ocrResult && ocrResult.data && ocrResult.data.words) || [];
-
-            if (words.length) {
-                // Only trust words Tesseract itself was reasonably confident
-                // about — with the 1-4 char pattern above, almost any stray
-                // fragment of noise (chrome reflections, other badges) can
-                // match, so confidence is what actually keeps this accurate.
-                // Try a high threshold first, then relax it a little rather
-                // than falling straight through to unfiltered text.
-                var thresholds = [70, 55];
-                for (var i = 0; i < thresholds.length; i++) {
-                    var confidentText = words
-                        .filter(function (w) { return w.confidence >= thresholds[i]; })
-                        .map(function (w) { return w.text; })
-                        .join(' ');
-                    var guess = matchPlatePattern(confidentText);
-                    if (guess) {
-                        return guess;
-                    }
-                }
-                return null;
-            }
-
-            // No word-level confidence data available for some reason — fall
-            // back to the raw recognized text rather than failing outright.
-            return matchPlatePattern(ocrResult && ocrResult.data && ocrResult.data.text);
-        }
-
-        function runPlateOcr(fileOrBlob) {
+        function setPlateStatus(kind, text) {
             var $status = $('#plate-ocr-status');
+            $status.removeClass('d-none text-muted text-danger text-success');
+            if (!text) {
+                $status.addClass('d-none').text('');
+                return;
+            }
+            $status.addClass(kind === 'error' ? 'text-danger' : (kind === 'ok' ? 'text-success' : 'text-muted')).text(text);
+        }
+
+        /**
+         * opts.crop  fractional crop of the image (the guide box), if any
+         * opts.mode  'plate' (image is mostly the plate) or 'photo' (whole vehicle)
+         * opts.force overwrite a number already in the field (explicit plate scan);
+         *            otherwise only an empty field is filled.
+         */
+        function runPlateOcr(source, opts) {
+            opts = opts || {};
             var $regNumber = $('#vehicle-registration-number');
 
-            // Never overwrite something staff already typed/confirmed.
-            if ($regNumber.val()) {
+            if (!opts.force && $regNumber.val()) {
+                return;
+            }
+            if (!window.PlateReader) {
+                setPlateStatus('error', 'Plate scanning is unavailable, please type the number.');
                 return;
             }
 
-            $status.removeClass('d-none text-danger text-success').addClass('text-muted').text('Reading registration number from photo...');
-
-            getTesseractWorker()
-                .then(function (worker) {
-                    // { blocks: true } is what makes Tesseract.js populate
-                    // per-word confidence scores instead of only flat text.
-                    return worker.recognize(fileOrBlob, {}, { blocks: true });
-                })
+            setPlateStatus('info', 'Reading number plate...');
+            PlateReader.read(source, { crop: opts.crop, mode: opts.mode })
                 .then(function (result) {
-                    var guess = extractPlateGuess(result);
-                    if (guess && !$regNumber.val()) {
-                        $regNumber.val(guess);
-                        $status.removeClass('text-muted').addClass('text-success')
-                            .text('Detected "' + guess + '" from photo — please verify.');
-                        // Same as typing the number in and clicking Search: pull in
-                        // any existing customer/vehicle record for it automatically.
-                        $('#search-vehicle').trigger('click');
-                    } else {
-                        $status.removeClass('text-muted').addClass('text-danger')
-                            .text('Could not read the plate clearly — please enter it manually.');
+                    if (!result.plate) {
+                        setPlateStatus('error', opts.mode === 'photo'
+                            ? 'Could not read the plate from this photo. Tap the scan button and fit the plate inside the box, or type the number.'
+                            : 'Could not read the plate. Move closer, avoid glare and try again, or type the number.');
+                        return;
                     }
+                    // Staff may have typed a number while OCR was running.
+                    if (!opts.force && $regNumber.val()) {
+                        setPlateStatus();
+                        return;
+                    }
+                    $regNumber.val(result.plate);
+                    setPlateStatus('ok', 'Detected "' + result.plate + '" — please verify.');
+                    $('#search-vehicle').trigger('click');
                 })
                 .catch(function () {
-                    $status.removeClass('text-muted').addClass('text-danger')
-                        .text('Plate scanning unavailable right now — please enter it manually.');
+                    setPlateStatus('error', 'Plate scanning is unavailable right now (needs internet the first time), please type the number.');
                 });
         }
 
+        // Photo chosen from the file browser for Vehicle Photo (camera captures
+        // call runPlateOcr directly with the guide-box crop instead).
         $(document).on('change', '#vehicle-pic', function () {
             if (this.files && this.files[0]) {
-                runPlateOcr(this.files[0]);
+                runPlateOcr(this.files[0], { mode: 'photo' });
             }
+        });
+
+        // Fallback for the scan button when the in-page camera isn't available
+        // (non-HTTPS or old browser): the phone's own camera app via a file input.
+        $(document).on('change', '#plate-photo-input', function () {
+            if (this.files && this.files[0]) {
+                runPlateOcr(this.files[0], { mode: 'photo', force: true });
+            }
+            this.value = '';
         });
 
         // ------------------------------------------------------------------
@@ -646,10 +588,26 @@
         var cameraSupported = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
         if (!cameraSupported) {
             $('.camera-capture-btn').addClass('d-none');
+            $(document).on('click', '#scan-plate-btn', function (e) {
+                e.preventDefault();
+                if (window.PlateReader) {
+                    PlateReader.warmUp();
+                }
+                $('#plate-photo-input').trigger('click');
+            });
         } else {
             var cameraStream = null;
+            // An <input type=file> id ('vehicle-pic', 'user-pic', 'cnic-pic'), or
+            // PLATE_SCAN for the scan button next to the registration number.
+            var PLATE_SCAN = '__plate_scan__';
             var cameraTargetInputId = null;
             var cameraFacingMode = 'environment';
+            var plateCrop = null;         // guide box as fractions of the live frame
+            var capturedPlateCrop = null; // guide box frozen at the moment of capture
+
+            function usesPlateGuide() {
+                return cameraTargetInputId === PLATE_SCAN || cameraTargetInputId === 'vehicle-pic';
+            }
 
             function setLocalPreview(inputSelector, blobUrl) {
                 var $input = $(inputSelector);
@@ -675,12 +633,53 @@
                 $('#camera-retake-btn, #camera-use-photo-btn').addClass('d-none');
             }
 
+            // Draw the plate guide over the visible video picture (the element
+            // may be letterboxed by object-fit: contain) and remember the box
+            // as fractions of the frame, so exactly that region is OCR'd.
+            function layoutPlateGuide() {
+                var $guide = $('#plate-guide');
+                var video = document.getElementById('camera-video');
+                if (!usesPlateGuide() || $(video).hasClass('d-none')) {
+                    if (!usesPlateGuide()) {
+                        $guide.addClass('d-none');
+                        plateCrop = null;
+                    }
+                    return;
+                }
+                var iw = video.videoWidth, ih = video.videoHeight;
+                var bw = video.clientWidth, bh = video.clientHeight;
+                if (!iw || !ih || !bw || !bh) {
+                    $guide.addClass('d-none');
+                    plateCrop = null;
+                    return;
+                }
+                var scale = Math.min(bw / iw, bh / ih);
+                var pw = iw * scale, ph = ih * scale;
+                var left = video.offsetLeft + (bw - pw) / 2;
+                var top = video.offsetTop + (bh - ph) / 2;
+
+                var gw = pw * 0.8;
+                var gh = Math.min(gw / 2.4, ph * 0.5);
+                $guide.css({
+                    left: left + (pw - gw) / 2,
+                    top: top + (ph - gh) / 2,
+                    width: gw,
+                    height: gh
+                }).removeClass('d-none');
+
+                plateCrop = { x: 0.1, y: (1 - gh / ph) / 2, w: 0.8, h: gh / ph };
+            }
+
             function startCamera() {
                 var video = document.getElementById('camera-video');
                 $('#camera-error').addClass('d-none').text('');
                 stopCameraStream();
                 resetCameraModalButtons();
-                navigator.mediaDevices.getUserMedia({ video: { facingMode: cameraFacingMode }, audio: false })
+                navigator.mediaDevices.getUserMedia({
+                    // Ask for a high resolution: plate characters need pixels.
+                    video: { facingMode: cameraFacingMode, width: { ideal: 1920 }, height: { ideal: 1080 } },
+                    audio: false
+                })
                     .then(function (stream) {
                         cameraStream = stream;
                         video.srcObject = stream;
@@ -690,15 +689,39 @@
                     });
             }
 
-            $(document).on('click', '.camera-capture-btn', function () {
-                cameraTargetInputId = $(this).data('target-input');
+            function openCamera(target) {
+                cameraTargetInputId = target;
                 cameraFacingMode = 'environment';
+                plateCrop = null;
+                capturedPlateCrop = null;
+                $('#plate-guide').addClass('d-none');
+                $('#plate-guide span').text(target === PLATE_SCAN
+                    ? 'Fit the number plate inside the box'
+                    : 'Line up the number plate in the box to read it automatically');
+                $('#camera-capture-modal .modal-title').text(target === PLATE_SCAN ? 'Scan Number Plate' : 'Take Photo');
+                if (usesPlateGuide() && window.PlateReader) {
+                    PlateReader.warmUp(); // download the OCR engine while the camera starts
+                }
                 bootstrap.Modal.getOrCreateInstance(document.getElementById('camera-capture-modal')).show();
                 startCamera();
+            }
+
+            $(document).on('click', '.camera-capture-btn', function () {
+                openCamera($(this).data('target-input'));
             });
+
+            $(document).on('click', '#scan-plate-btn', function (e) {
+                e.preventDefault();
+                openCamera(PLATE_SCAN);
+            });
+
+            $('#camera-video').on('loadedmetadata resize', layoutPlateGuide);
+            $('#camera-capture-modal').on('shown.bs.modal', layoutPlateGuide);
+            $(window).on('resize orientationchange', layoutPlateGuide);
 
             $('#camera-capture-modal').on('hidden.bs.modal', function () {
                 stopCameraStream();
+                $('#plate-guide').addClass('d-none');
             });
 
             $(document).on('click', '#camera-switch-btn', function () {
@@ -709,6 +732,8 @@
             $(document).on('click', '#camera-capture-shot-btn', function () {
                 var video = document.getElementById('camera-video');
                 var canvas = document.getElementById('camera-canvas');
+                layoutPlateGuide();
+                capturedPlateCrop = plateCrop;
                 canvas.width = video.videoWidth;
                 canvas.height = video.videoHeight;
                 canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
@@ -725,25 +750,44 @@
 
             $(document).on('click', '#camera-use-photo-btn', function () {
                 var canvas = document.getElementById('camera-canvas');
+                var target = cameraTargetInputId;
+                var crop = capturedPlateCrop;
+
+                // Lossless copy for OCR (the shared canvas is reused by the next capture).
+                var snapshot = document.createElement('canvas');
+                snapshot.width = canvas.width;
+                snapshot.height = canvas.height;
+                snapshot.getContext('2d').drawImage(canvas, 0, 0);
+
+                var closeModal = function () {
+                    stopCameraStream();
+                    bootstrap.Modal.getOrCreateInstance(document.getElementById('camera-capture-modal')).hide();
+                };
+
+                if (target === PLATE_SCAN) {
+                    runPlateOcr(snapshot, { crop: crop, mode: crop ? 'plate' : 'photo', force: true });
+                    closeModal();
+                    return;
+                }
+
                 canvas.toBlob(function (blob) {
-                    if (!blob || !cameraTargetInputId) {
+                    if (!blob || !target) {
                         return;
                     }
                     var file = new File([blob], 'photo-' + Date.now() + '.jpg', { type: 'image/jpeg' });
                     var dataTransfer = new DataTransfer();
                     dataTransfer.items.add(file);
 
-                    var input = document.getElementById(cameraTargetInputId);
+                    var input = document.getElementById(target);
                     input.files = dataTransfer.files;
 
-                    setLocalPreview('#' + cameraTargetInputId, URL.createObjectURL(blob));
+                    setLocalPreview('#' + target, URL.createObjectURL(blob));
 
-                    if (cameraTargetInputId === 'vehicle-pic') {
-                        runPlateOcr(blob);
+                    if (target === 'vehicle-pic') {
+                        runPlateOcr(snapshot, { crop: crop, mode: crop ? 'plate' : 'photo' });
                     }
 
-                    stopCameraStream();
-                    bootstrap.Modal.getOrCreateInstance(document.getElementById('camera-capture-modal')).hide();
+                    closeModal();
                 }, 'image/jpeg', 0.9);
             });
         }
@@ -866,6 +910,7 @@
                         $('#allow-duplicate-phone-wrapper').addClass('d-none');
                         $('#phone-duplicate-warning').addClass('d-none');
                         $('.existing-pic-preview').remove();
+                        setPlateStatus();
                         toggleDiscountInputs();
                         computeCharges();
                     }
@@ -954,41 +999,24 @@
                         registration_number: $('#vehicle-registration-number').val()
                     },
                     success: function (response) {
-                        if ((response) && (response.status == true)) {
-                            $('#vehicle-brand-name').val(response.data.vehicle.brand.name);
-                            $('#vehicle-name').val(response.data.vehicle.name);
-                            if (response.pending_amount > 0) {
-                                $('.pending-amount').removeClass('d-none');
-                                $('.pending-amount').html('Pending Amount: '+response.pending_amount);
-                            } else {
-                                $('.pending-amount').addClass('d-none');
-                                $('.pending-amount').html('Pending Amount: 0');
-                            }
+                        var record = response && response.data && !Array.isArray(response.data) ? response.data : null;
+                        var alreadyServiced = response && response.status == false && response.msg == 'already_serviced';
 
-                            $('#vehicle-brand-id').val(response.data.vehicle.brand.id);
-                            $('#vehicle-id').val(response.data.vehicle.id);
-                            if (response.data.vehicle.vehicle_category_id) {
-                                $('#vehicle-category').val(response.data.vehicle.vehicle_category_id);
-                            }
-                            computeCharges();
-
-                            $('#customer-address').val(response.data.user.user_address ? response.data.user.user_address.name : (response.data.user.address || ''));
-                            $('#customer-address-id').val(response.data.user.user_address ? response.data.user.user_address.id : '');
-
-                            $('#customer-name').val(response.data.user.name);
-                            $('#customer-phone').val(response.data.user.phone);
-                            $('#current-user-id').val(response.data.user.id);
-                            checkPhoneDuplicate();
-
-                            $('#color').val(response.data.color || '');
-                            $('#model-year').val(response.data.model_year || '');
-                            $('#cnic-number').val(response.data.cnic_number || '');
-                            updatePicFromSearch('#vehicle-pic', response.data.vehicle_pic);
-                            updatePicFromSearch('#user-pic', response.data.user_pic);
-                            updatePicFromSearch('#cnic-pic', response.data.cnic_pic);
+                        // Registered vehicle (including one serviced in the last 24h,
+                        // which is only a warning): fill every field from the record.
+                        if (record) {
+                            fillFromVehicleRecord(record, response.pending_amount);
                         }
                         $('.hidden-input').attr('readonly', false);
-                        if ((response.status == false) && (response.msg == 'already_serviced')) {
+
+                        var $plateStatus = $('#plate-ocr-status');
+                        if ($plateStatus.hasClass('text-success')) {
+                            $plateStatus.text($plateStatus.text().replace(/ — .*$/, '') + (record
+                                ? ' — registered vehicle, details loaded. Please verify.'
+                                : ' — not registered yet, please fill in the details. Please verify the number.'));
+                        }
+
+                        if (alreadyServiced) {
                             // Just a heads-up (e.g. a legitimate second visit same day) —
                             // do NOT disable fields here: disabled inputs are dropped entirely
                             // from the FormData submission, which previously made a real
@@ -996,21 +1024,69 @@
                             // errors once this warning had fired.
                             alert(response.message);
                         }
-                        $('.search-icon').removeClass('d-none');
-                        $('.loader-icon').addClass('d-none');
-
-                        $('#search-vehicle').addClass('bg-primary');
-                        $('#search-vehicle').removeClass('bg-warning');
+                        resetSearchButton();
+                    },
+                    error: function () {
+                        resetSearchButton();
                     }
-                    // error: function () {
-                    //     // On error, you might also want to show it
-                    //     $('.customer-info').removeClass('d-none');
-                    // }
                 });
             } else {
                 $('.pending-amount').removeClass('d-none');
                 $('.pending-amount').html('Pending Amount: 0');
             }
+        });
+
+        function resetSearchButton() {
+            $('.search-icon').removeClass('d-none');
+            $('.loader-icon').addClass('d-none');
+            $('#search-vehicle').addClass('bg-primary').removeClass('bg-warning');
+        }
+
+        function fillFromVehicleRecord(record, pendingAmount) {
+            var vehicle = record.vehicle || null;
+            var brand = vehicle && vehicle.brand ? vehicle.brand : null;
+            var user = record.user || null;
+
+            // Use the number exactly as stored, so saving updates this vehicle
+            // instead of creating a near-duplicate ("lea1234" vs "lea-1234").
+            if (record.registration_number) {
+                $('#vehicle-registration-number').val(record.registration_number.toUpperCase());
+            }
+
+            if (pendingAmount > 0) {
+                $('.pending-amount').removeClass('d-none').html('Pending Amount: ' + pendingAmount);
+            } else {
+                $('.pending-amount').addClass('d-none').html('Pending Amount: 0');
+            }
+
+            $('#vehicle-brand-name').val(brand ? brand.name : '');
+            $('#vehicle-brand-id').val(brand ? brand.id : '');
+            $('#vehicle-name').val(vehicle ? vehicle.name : '');
+            $('#vehicle-id').val(vehicle ? vehicle.id : '');
+            if (vehicle && vehicle.vehicle_category_id) {
+                $('#vehicle-category').val(vehicle.vehicle_category_id);
+            }
+            computeCharges();
+
+            if (user) {
+                $('#customer-address').val(user.user_address ? user.user_address.name : (user.address || ''));
+                $('#customer-address-id').val(user.user_address ? user.user_address.id : '');
+                $('#customer-name').val(user.name || '');
+                $('#customer-phone').val(user.phone || '');
+                $('#current-user-id').val(user.id);
+                checkPhoneDuplicate();
+            }
+
+            $('#color').val(record.color || '');
+            $('#model-year').val(record.model_year || '');
+            $('#cnic-number').val(record.cnic_number || '');
+            updatePicFromSearch('#vehicle-pic', record.vehicle_pic);
+            updatePicFromSearch('#user-pic', record.user_pic);
+            updatePicFromSearch('#cnic-pic', record.cnic_pic);
+        }
+        // Typing by hand makes any earlier "Detected ..." message stale.
+        $(document).on('input', '#vehicle-registration-number', function () {
+            setPlateStatus();
         });
         $(document).on("keyup", "#vehicle-registration-number", function() {
             $(this).val($(this).val().replace(/ /g, "-"));
