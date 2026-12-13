@@ -54,6 +54,58 @@
             overflow: hidden;
             border-radius: .375rem;
         }
+        .picker-toggle {
+            cursor: pointer;
+        }
+        .picker-toggle:hover i {
+            color: #696cff;
+        }
+        .color-picker-menu {
+            min-width: 16rem;
+        }
+        .color-picker-menu.show {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: .125rem;
+        }
+        .color-option {
+            display: flex;
+            align-items: center;
+            gap: .5rem;
+            border-radius: .375rem;
+            padding: .4rem .5rem;
+        }
+        .color-option.selected,
+        .year-option.selected {
+            background-color: rgba(105, 108, 255, .16);
+            color: #696cff;
+            font-weight: 600;
+        }
+        .color-swatch {
+            width: 1.1rem;
+            height: 1.1rem;
+            border-radius: 50%;
+            border: 1px solid rgba(0, 0, 0, .25);
+            flex-shrink: 0;
+        }
+        .year-picker-menu {
+            width: 16rem;
+        }
+        .year-picker-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: .375rem;
+        }
+        .year-option {
+            border: 0;
+            background: transparent;
+            border-radius: .375rem;
+            padding: .45rem 0;
+            color: inherit;
+        }
+        .year-option:hover {
+            background-color: rgba(67, 89, 113, .08);
+        }
         .existing-pic-preview {
             display: block;
             max-height: 90px;
@@ -217,15 +269,49 @@
     </div>
     <div class="mb-3 col-md-6 col-12">
         <label class="form-label" for="color">Color</label>
+        @php
+            $vehicleColors = [
+                'White' => '#ffffff',
+                'Silver' => 'linear-gradient(135deg, #e8e8e8, #a9a9a9)',
+                'Grey' => '#808080',
+                'Black' => '#111111',
+                'Red' => '#d32f2f',
+                'Blue' => '#1e5bc6',
+                'Green' => '#2e7d32',
+                'Golden' => 'linear-gradient(135deg, #f3d77a, #b8860b)',
+                'Yellow' => '#fbc02d',
+                'Pink' => '#ec6fa8',
+                'Orange' => '#f57c00',
+            ];
+        @endphp
         <div class="input-group input-group-merge">
-            <span class="input-group-text"><i class="bx bx-palette"></i></span>
+            <button type="button" class="input-group-text picker-toggle" id="color-picker-toggle" data-bs-toggle="dropdown" aria-expanded="false" title="Choose color">
+                <i class="bx bx-palette"></i>
+            </button>
+            <div class="dropdown-menu p-2 color-picker-menu" aria-labelledby="color-picker-toggle">
+                @foreach ($vehicleColors as $colorName => $swatch)
+                    <button type="button" class="dropdown-item color-option" data-color="{{ $colorName }}">
+                        <span class="color-swatch" style="background: {{ $swatch }};"></span>{{ $colorName }}
+                    </button>
+                @endforeach
+            </div>
             <input type="text" name="color" value="{{ old('color', isset($record) ? $color : '') }}" id="color" class="form-control" placeholder="Enter Vehicle Color">
         </div>
     </div>
     <div class="mb-3 col-md-6 col-12">
         <label class="form-label" for="model-year">Model Year</label>
         <div class="input-group input-group-merge">
-            <span class="input-group-text"><i class="bx bx-calendar"></i></span>
+            <button type="button" class="input-group-text picker-toggle" id="year-picker-toggle" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" title="Choose year">
+                <i class="bx bx-calendar"></i>
+            </button>
+            <div class="dropdown-menu p-2 year-picker-menu" aria-labelledby="year-picker-toggle">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <button type="button" class="btn btn-sm btn-outline-secondary px-2" id="year-picker-prev" title="Older years"><i class="bx bx-chevron-left"></i></button>
+                    <strong id="year-picker-range"></strong>
+                    <button type="button" class="btn btn-sm btn-outline-secondary px-2" id="year-picker-next" title="Newer years"><i class="bx bx-chevron-right"></i></button>
+                </div>
+                <div class="year-picker-grid" id="year-picker-grid"></div>
+            </div>
             <input type="text" name="model_year" value="{{ old('model_year', isset($record) ? $modelYear : '') }}" id="model-year" class="form-control" placeholder="e.g. 2021" maxlength="8">
         </div>
     </div>
@@ -987,6 +1073,62 @@
                 }, 'image/jpeg', 0.9);
             });
         }
+
+        // ------------------------------------------------------------------
+        // Color picker (palette icon) and model-year picker (calendar icon).
+        // Both just fill their text field, which can still be typed in.
+        // ------------------------------------------------------------------
+        $('#color-picker-toggle').on('show.bs.dropdown', function () {
+            var current = ($('#color').val() || '').trim().toLowerCase();
+            $('.color-option').each(function () {
+                $(this).toggleClass('selected', $(this).data('color').toLowerCase() === current);
+            });
+        });
+        $(document).on('click', '.color-option', function () {
+            $('#color').val($(this).data('color')).trigger('change');
+        });
+
+        var YEAR_PAGE = 12;
+        var maxModelYear = new Date().getFullYear() + 1; // next year's models are sold early
+        var minModelYear = 1970;
+        var yearPageEnd = maxModelYear;
+
+        function renderYearPicker() {
+            var start = Math.max(minModelYear, yearPageEnd - YEAR_PAGE + 1);
+            var selected = parseInt($('#model-year').val(), 10);
+            var $grid = $('#year-picker-grid').empty();
+            for (var y = start; y <= yearPageEnd; y++) {
+                $grid.append($('<button type="button" class="year-option">')
+                    .attr('data-year', y)
+                    .toggleClass('selected', y === selected)
+                    .text(y));
+            }
+            $('#year-picker-range').text(start + ' – ' + yearPageEnd);
+            $('#year-picker-prev').prop('disabled', start <= minModelYear);
+            $('#year-picker-next').prop('disabled', yearPageEnd >= maxModelYear);
+        }
+
+        $('#year-picker-toggle').on('show.bs.dropdown', function () {
+            // Open on the page that contains the year already entered.
+            var current = parseInt($('#model-year').val(), 10);
+            yearPageEnd = maxModelYear;
+            if (current >= minModelYear && current <= maxModelYear) {
+                yearPageEnd = maxModelYear - Math.floor((maxModelYear - current) / YEAR_PAGE) * YEAR_PAGE;
+            }
+            renderYearPicker();
+        });
+        $(document).on('click', '#year-picker-prev', function () {
+            yearPageEnd -= YEAR_PAGE;
+            renderYearPicker();
+        });
+        $(document).on('click', '#year-picker-next', function () {
+            yearPageEnd = Math.min(maxModelYear, yearPageEnd + YEAR_PAGE);
+            renderYearPicker();
+        });
+        $(document).on('click', '.year-option', function () {
+            $('#model-year').val($(this).attr('data-year')).trigger('change');
+            bootstrap.Dropdown.getOrCreateInstance(document.getElementById('year-picker-toggle')).hide();
+        });
 
         function clamp(value, min, max) {
             return Math.min(Math.max(value, min), max);
