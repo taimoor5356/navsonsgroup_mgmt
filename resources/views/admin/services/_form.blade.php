@@ -1,4 +1,6 @@
-@section('_styles')
+{{-- Styles live inline here rather than in a "_styles" section: the pages that
+     include this form (create/edit) define their own _styles section first, and
+     Blade keeps only the first definition, so a section here was silently dropped. --}}
     <style>
         #brandList {
             border-radius: 0 0 .375rem .375rem; /* rounded bottom corners */
@@ -118,7 +120,6 @@
             border: 1px solid #e0e0e0;
         }
     </style>
-@endsection
 <div class="row">
     @php
         $diesel = 0;
