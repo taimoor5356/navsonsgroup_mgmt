@@ -61,7 +61,7 @@
             color: #696cff;
         }
         .color-picker-menu {
-            min-width: 17rem;
+            min-width: 18rem;
             max-height: 60vh;
             overflow-y: auto;
         }
@@ -73,9 +73,9 @@
         .color-option {
             display: flex;
             align-items: center;
-            gap: .5rem;
+            gap: .625rem;
             border-radius: .375rem;
-            padding: .4rem .5rem;
+            padding: .375rem .5rem;
         }
         .color-option.selected,
         .year-option.selected {
@@ -84,10 +84,12 @@
             font-weight: 600;
         }
         .color-swatch {
-            width: 1.1rem;
-            height: 1.1rem;
-            border-radius: 50%;
-            border: 1px solid rgba(0, 0, 0, .25);
+            /* A real colour box, big enough to choose by sight alone. */
+            width: 1.75rem;
+            height: 1.75rem;
+            border-radius: .25rem;
+            border: 1px solid rgba(0, 0, 0, .3);
+            box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .35);
             flex-shrink: 0;
         }
         .year-picker-menu {
