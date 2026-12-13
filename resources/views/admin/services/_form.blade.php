@@ -157,6 +157,7 @@
             </a>
         </div>
         <div class="small d-none mb-1" id="plate-ocr-status"></div>
+        <div class="small d-none mb-1" id="plate-suggestions"></div>
         <input type="file" id="plate-photo-input" class="d-none" accept="image/*" capture="environment">
         <small class="bg-danger text-white rounded p-1 pending-amount d-none">Pending Amount:</small>
     </div>
@@ -515,9 +516,48 @@
             $status.removeClass('d-none text-muted text-danger text-success');
             if (!text) {
                 $status.addClass('d-none').text('');
+                showPlateSuggestions([]);
                 return;
             }
             $status.addClass(kind === 'error' ? 'text-danger' : (kind === 'ok' ? 'text-success' : 'text-muted')).text(text);
+        }
+
+        // Tap-to-use registered numbers close to what was read.
+        function showPlateSuggestions(plates) {
+            var $box = $('#plate-suggestions').empty();
+            if (!plates || !plates.length) {
+                $box.addClass('d-none');
+                return;
+            }
+            $box.append($('<span class="text-muted me-1">').text('Registered vehicle? Tap to use:'));
+            plates.forEach(function (p) {
+                $box.append($('<a href="#" class="badge bg-label-primary me-1 plate-suggestion">')
+                    .attr('data-plate', p.toUpperCase()).text(p.toUpperCase()));
+            });
+            $box.removeClass('d-none');
+        }
+
+        $(document).on('click', '.plate-suggestion', function (e) {
+            e.preventDefault();
+            var plate = $(this).attr('data-plate');
+            $('#vehicle-registration-number').val(plate);
+            showPlateSuggestions([]);
+            setPlateStatus('ok', 'Using "' + plate + '" — please verify.');
+            $('#search-vehicle').trigger('click');
+        });
+
+        // Ask the server which of the OCR readings (or what close to them) is a
+        // registered vehicle. Never rejects: on failure it resolves to null.
+        function matchPlateCandidates(plates) {
+            return new Promise(function (resolve) {
+                $.ajax({
+                    url: "{{ route('admin.services.match_plate') }}",
+                    method: 'POST',
+                    data: { _token: "{{ csrf_token() }}", candidates: plates },
+                    success: function (resp) { resolve(resp || null); },
+                    error: function () { resolve(null); }
+                });
+            });
         }
 
         /**
@@ -541,19 +581,51 @@
             setPlateStatus('info', 'Reading number plate...');
             PlateReader.read(source, { crop: opts.crop, mode: opts.mode })
                 .then(function (result) {
+                    var plates = result.candidates.map(function (c) { return c.plate; });
+                    if (!plates.length) {
+                        return { result: result, match: null };
+                    }
+                    return matchPlateCandidates(plates).then(function (match) {
+                        return { result: result, match: match };
+                    });
+                })
+                .then(function (res) {
+                    var result = res.result, match = res.match;
+                    // Staff may have typed a number while OCR was running.
+                    if (!opts.force && $regNumber.val()) {
+                        setPlateStatus();
+                        return;
+                    }
+
+                    // One of the readings is a registered number: use it. (OCR's
+                    // favourite reading may be one wrong character away from it.)
+                    if (match && match.how === 'exact' && match.match) {
+                        var registered = match.match.toUpperCase();
+                        $regNumber.val(registered);
+                        setPlateStatus('ok', 'Detected "' + registered + '" — please verify.');
+                        showPlateSuggestions(match.suggestions);
+                        $('#search-vehicle').trigger('click');
+                        return;
+                    }
+
                     if (!result.plate) {
                         setPlateStatus('error', opts.mode === 'photo'
                             ? 'Could not read the plate from this photo. Tap the scan button and fit the plate inside the box, or type the number.'
                             : 'Could not read the plate. Move closer, avoid glare and try again, or type the number.');
                         return;
                     }
-                    // Staff may have typed a number while OCR was running.
-                    if (!opts.force && $regNumber.val()) {
-                        setPlateStatus();
-                        return;
-                    }
+
+                    // Not registered as read. A near-identical registered number is
+                    // only offered, never filled in automatically: a new car must
+                    // not be filled with another customer's details.
                     $regNumber.val(result.plate);
                     setPlateStatus('ok', 'Detected "' + result.plate + '" — please verify.');
+                    var offers = [];
+                    if (match) {
+                        if (match.match) offers.push(match.match);
+                        offers = offers.concat(match.suggestions || []);
+                    }
+                    showPlateSuggestions(offers);
                     $('#search-vehicle').trigger('click');
                 })
                 .catch(function () {

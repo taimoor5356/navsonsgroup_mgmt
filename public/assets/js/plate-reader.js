@@ -181,7 +181,7 @@
         return Object.keys(byPlate)
             .map(function (k) {
                 var c = byPlate[k];
-                return { plate: c.plate, score: c.score + Math.min(c.hits - 1, 3) * 0.5 };
+                return { plate: c.plate, score: c.score + Math.min(c.hits - 1, 5), hits: c.hits };
             })
             .sort(function (a, b) { return b.score - a.score; });
     }
@@ -367,7 +367,247 @@
             var isDark = gray[p] <= threshold;
             return (isDark !== invert) ? 0 : 255;
         });
-        return { gray: grayCanvas, binary: binCanvas };
+        return { gray: grayCanvas, binary: binCanvas, grayData: gray, threshold: threshold, w: w, h: h };
+    }
+
+    // ------------------------------------------------------------------
+    // Character segmentation.
+    // Tesseract's page-layout analysis falls apart on real plates: the
+    // black frame, the emblem/flag panel and the small second line
+    // ("ICT-ISLAMABAD", "PUNJAB") make it read junk even when the
+    // characters themselves are perfectly clear. So, like dedicated ANPR
+    // systems, find the character-shaped blobs ourselves, keep only the
+    // row(s) of large, evenly sized characters, and hand Tesseract a clean
+    // image of just that text, at a character height it reads well.
+    // ------------------------------------------------------------------
+
+    /** Connected components (8-connectivity) of the pixels where mask[p] is true. */
+    function findComponents(mask, w, h) {
+        var labels = new Int32Array(w * h);
+        var stack = new Int32Array(w * h);
+        var comps = [];
+        for (var start = 0; start < w * h; start++) {
+            if (!mask[start] || labels[start]) continue;
+            var id = comps.length + 1;
+            var c = { id: id, minX: w, minY: h, maxX: 0, maxY: 0, count: 0 };
+            var sp = 0;
+            stack[sp++] = start;
+            labels[start] = id;
+            while (sp) {
+                var p = stack[--sp];
+                var x = p % w, y = (p / w) | 0;
+                c.count++;
+                if (x < c.minX) c.minX = x;
+                if (x > c.maxX) c.maxX = x;
+                if (y < c.minY) c.minY = y;
+                if (y > c.maxY) c.maxY = y;
+                for (var dy = -1; dy <= 1; dy++) {
+                    var ny = y + dy;
+                    if (ny < 0 || ny >= h) continue;
+                    for (var dx = -1; dx <= 1; dx++) {
+                        var nx = x + dx;
+                        if (nx < 0 || nx >= w) continue;
+                        var q = ny * w + nx;
+                        if (mask[q] && !labels[q]) {
+                            labels[q] = id;
+                            stack[sp++] = q;
+                        }
+                    }
+                }
+            }
+            c.w = c.maxX - c.minX + 1;
+            c.h = c.maxY - c.minY + 1;
+            c.cy = (c.minY + c.maxY) / 2;
+            comps.push(c);
+        }
+        return { labels: labels, comps: comps };
+    }
+
+    /** Pick the plate-number row(s) out of the components. Returns rows of components, top to bottom. */
+    function pickPlateRows(comps, w, h, minCharH) {
+        var chars = comps.filter(function (c) {
+            if (c.h < minCharH || c.h > h * 0.95) return false;
+            if (c.minX === 0 || c.minY === 0 || c.maxX === w - 1 || c.maxY === h - 1) return false; // frame, background
+            var aspect = c.w / c.h;
+            if (aspect < 0.08 || aspect > 1.15) return false;
+            var fill = c.count / (c.w * c.h);
+            // A solid narrow bar is an "I" or "1"; a solid wide block is not a character.
+            return fill > 0.12 && (fill < 0.95 || aspect < 0.3);
+        }).sort(function (a, b) { return a.minX - b.minX; });
+
+        // Chain neighbours: similar height, same line, close together.
+        var parent = chars.map(function (_, i) { return i; });
+        var find = function (i) { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
+        for (var i = 0; i < chars.length; i++) {
+            for (var j = i + 1; j < chars.length; j++) {
+                var a = chars[i], b = chars[j];
+                var avgH = (a.h + b.h) / 2;
+                if (b.minX - a.maxX > avgH * 1.3) break; // sorted by x: the rest are further away
+                var ratio = a.h / b.h;
+                if (ratio < 0.75 || ratio > 1.33) continue;
+                if (Math.abs(a.cy - b.cy) > avgH * 0.3) continue;
+                parent[find(j)] = find(i);
+            }
+        }
+        var groups = {};
+        chars.forEach(function (c, idx) {
+            var r = find(idx);
+            (groups[r] = groups[r] || []).push(c);
+        });
+        var rows = Object.keys(groups).map(function (k) {
+            var g = groups[k];
+            var hs = g.map(function (c) { return c.h; }).sort(function (x, y) { return x - y; });
+            var medH = hs[hs.length >> 1];
+            return {
+                comps: g,
+                h: medH,
+                minX: Math.min.apply(null, g.map(function (c) { return c.minX; })),
+                maxX: Math.max.apply(null, g.map(function (c) { return c.maxX; })),
+                cy: g.reduce(function (s, c) { return s + c.cy; }, 0) / g.length,
+                score: g.length * medH * medH
+            };
+        }).filter(function (r) { return r.comps.length >= 2; });
+
+        if (!rows.length) return null;
+        rows.sort(function (a, b) { return b.score - a.score; });
+        var best = rows[0];
+        if (best.comps.length > 10) return null; // that's a paragraph, not a plate
+
+        // Two-line plates (bikes): a row of the same size directly above/below.
+        var picked = [best];
+        rows.slice(1).forEach(function (r) {
+            var ratio = r.h / best.h;
+            var overlapX = Math.min(r.maxX, best.maxX) - Math.max(r.minX, best.minX);
+            if (ratio > 0.7 && ratio < 1.4 && overlapX > 0 && Math.abs(r.cy - best.cy) < best.h * 1.8) {
+                picked.push(r);
+            }
+        });
+        return picked.sort(function (a, b) { return a.cy - b.cy; });
+    }
+
+    /**
+     * Draw the chosen rows side by side, black on white.
+     * cfg.height  character height in px
+     * cfg.stretch horizontal stretch factor, or 'auto' (undo condensed fonts)
+     * cfg.weight  stroke adjustment in px: 1 = bolder, -1 = thinner, 0 = as is
+     */
+    function renderRows(rows, labels, w, h, cfg) {
+        var targetH = cfg.height;
+        var keep = {};
+        rows.forEach(function (r) { r.comps.forEach(function (c) { keep[c.id] = true; }); });
+
+        var maskCanvas = document.createElement('canvas');
+        maskCanvas.width = w;
+        maskCanvas.height = h;
+        var mctx = maskCanvas.getContext('2d');
+        var img = mctx.createImageData(w, h);
+        for (var p = 0; p < w * h; p++) {
+            var v = keep[labels[p]] ? 0 : 255;
+            img.data[p * 4] = img.data[p * 4 + 1] = img.data[p * 4 + 2] = v;
+            img.data[p * 4 + 3] = 255;
+        }
+        mctx.putImageData(img, 0, 0);
+
+        var pad = 24;
+        var scale = targetH / rows[0].h;
+
+        // Many plates use a tall, condensed font that Tesseract misreads
+        // (9 -> 3, 7 -> 1). Stretch it horizontally to ordinary proportions.
+        // "I"/"1" are left out of the measurement as they're always narrow.
+        var aspects = [];
+        rows.forEach(function (r) {
+            r.comps.forEach(function (c) {
+                var a = c.w / c.h;
+                if (a >= 0.3) aspects.push(a);
+            });
+        });
+        aspects.sort(function (a, b) { return a - b; });
+        var typical = aspects.length ? aspects[Math.floor(aspects.length * 0.75)] : 0.6;
+        var stretch = cfg.stretch === 'auto' ? Math.max(1, Math.min(1.8, 0.62 / typical)) : cfg.stretch;
+        var boxes = rows.map(function (r) {
+            var top = Math.min.apply(null, r.comps.map(function (c) { return c.minY; }));
+            var bottom = Math.max.apply(null, r.comps.map(function (c) { return c.maxY; }));
+            return { x: r.minX, y: top, w: r.maxX - r.minX + 1, h: bottom - top + 1 };
+        });
+        var gap = targetH * 0.8;
+        var outW = boxes.reduce(function (s, b) { return s + b.w * scale * stretch; }, 0) + gap * (boxes.length - 1) + pad * 2;
+        var outH = Math.max.apply(null, boxes.map(function (b) { return b.h * scale; })) + pad * 2;
+
+        var out = document.createElement('canvas');
+        out.width = Math.round(outW);
+        out.height = Math.round(outH);
+        var ctx = out.getContext('2d');
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, out.width, out.height);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        var x = pad;
+        var offsets = [[0, 0]];
+        if (cfg.weight) {
+            // Bolder: overlay shifted copies keeping the darkest pixel (dilation);
+            // thinner: keep the lightest (erosion).
+            ctx.globalCompositeOperation = cfg.weight > 0 ? 'darken' : 'lighten';
+            var d = Math.abs(cfg.weight);
+            offsets = [[0, 0], [d, 0], [-d, 0], [0, d], [0, -d]];
+        }
+        boxes.forEach(function (b) {
+            offsets.forEach(function (o) {
+                ctx.drawImage(maskCanvas, b.x, b.y, b.w, b.h, x + o[0], pad + o[1], b.w * scale * stretch, b.h * scale);
+            });
+            x += b.w * scale * stretch + gap;
+        });
+        ctx.globalCompositeOperation = 'source-over';
+        return out;
+    }
+
+    // Several renders of the segmented line are each read and the results
+    // voted on: a single read of a given font/size is fragile (9 vs 3 vs 8),
+    // and each read of a clean line is only ~50ms.
+    // Chosen by sweeping sizes/stretches/weights over real plate photos:
+    // a mix of widened and bolder renders reads condensed plate fonts best.
+    var RENDERS = [
+        { height: 48, stretch: 1.4, weight: 1 },
+        { height: 32, stretch: 1.7, weight: 1 },
+        { height: 40, stretch: 1.4, weight: 0 },
+        { height: 32, stretch: 'auto', weight: 0 },
+        { height: 48, stretch: 'auto', weight: 0 },
+        { height: 40, stretch: 'auto', weight: 1 }
+    ];
+
+    /**
+     * Clean single-line images of the plate number: every RENDERS variant for
+     * the more plate-like text polarity, plus one render for the other
+     * polarity if it also looks plate-like. [] if nothing plate-like.
+     */
+    function segmentPlate(prep, mode, renders) {
+        renders = renders || RENDERS;
+        var w = prep.w, h = prep.h, gray = prep.grayData, t = prep.threshold;
+        // The plate may fill only part of the guide box, so characters can be fairly small.
+        var minCharH = mode === 'plate' ? Math.max(10, h * 0.07) : 10;
+        var results = [];
+        [true, false].forEach(function (darkText) {
+            var mask = new Uint8Array(w * h);
+            for (var p = 0; p < w * h; p++) {
+                mask[p] = darkText ? (gray[p] <= t ? 1 : 0) : (gray[p] > t ? 1 : 0);
+            }
+            var found = findComponents(mask, w, h);
+            var rows = pickPlateRows(found.comps, w, h, minCharH);
+            if (rows) {
+                results.push({
+                    rows: rows,
+                    labels: found.labels,
+                    score: rows.reduce(function (s, r) { return s + r.score; }, 0)
+                });
+            }
+        });
+        results.sort(function (a, b) { return b.score - a.score; });
+        var canvases = [];
+        results.forEach(function (r, idx) {
+            (idx === 0 ? renders : renders.slice(0, 1)).forEach(function (cfg) {
+                canvases.push(renderRows(r.rows, r.labels, w, h, cfg));
+            });
+        });
+        return canvases;
     }
 
     function paint(w, h, valueAt) {
@@ -388,12 +628,12 @@
         return canvas;
     }
 
+    // Fallbacks when segmentation finds nothing usable. (Segmented lines
+    // are always tried first, with psm 7 = single text line.)
     var PLATE_PASSES = [
-        { variant: 'gray', psm: '7' },   // single line
-        { variant: 'binary', psm: '6' }, // block (two-line plates, year digits)
-        { variant: 'gray', psm: '6' },
-        { variant: 'binary', psm: '7' },
-        { variant: 'gray', psm: '11' }   // sparse text, last resort
+        { variant: 'gray', psm: '11' },  // sparse text
+        { variant: 'binary', psm: '6' }, // block
+        { variant: 'gray', psm: '6' }
     ];
     var PHOTO_PASSES = [
         { variant: 'gray', psm: '11' },
@@ -419,22 +659,32 @@
             var imagePromise = (source instanceof Blob) ? blobToImage(source) : Promise.resolve(source);
             return Promise.all([imagePromise, getWorker()]).then(function (res) {
                 var image = res[0], worker = res[1];
+                // Plate mode: ~600px wide is plenty to segment characters
+                // (they end up roughly 60-150px tall) without being slow.
                 var base = mode === 'plate'
-                    ? cropScale(image, opts.crop, 1000, 4)
+                    ? cropScale(image, opts.crop, 600, 4)
                     : cropScale(image, opts.crop, 1600, 1);
                 var variants = makeVariants(base);
-                var passes = mode === 'plate' ? PLATE_PASSES : PHOTO_PASSES;
+                var passes = [];
+                segmentPlate(variants, mode, opts.renders).forEach(function (canvas) {
+                    passes.push({ canvas: canvas, psm: '7', segmented: true });
+                });
+                passes = passes.concat((mode === 'plate' ? PLATE_PASSES : PHOTO_PASSES).map(function (p) {
+                    return { canvas: variants[p.variant], psm: p.psm };
+                }));
                 var lines = [];
 
                 var runPass = function (idx) {
                     if (idx >= passes.length) return Promise.resolve();
                     var pass = passes[idx];
                     return worker.setParameters({ tessedit_pageseg_mode: pass.psm })
-                        .then(function () { return worker.recognize(variants[pass.variant], {}, { blocks: true }); })
+                        .then(function () { return worker.recognize(pass.canvas, {}, { blocks: true }); })
                         .then(function (result) {
                             lines = lines.concat(linesFromResult(result));
                             var ranked = rankCandidates(lines);
-                            if (ranked.length && ranked[0].score >= GOOD_SCORE) return;
+                            // Let every segmented render vote before stopping early.
+                            var nextIsSegmented = passes[idx + 1] && passes[idx + 1].segmented;
+                            if (!nextIsSegmented && ranked.length && ranked[0].score >= GOOD_SCORE) return;
                             return runPass(idx + 1);
                         });
                 };
@@ -442,10 +692,17 @@
                 return runPass(0).then(function () {
                     var ranked = rankCandidates(lines);
                     var top = ranked[0];
-                    return {
+                    var out = {
                         plate: top && top.score >= MIN_SCORE ? top.plate : null,
                         candidates: ranked.slice(0, 5)
                     };
+                    if (opts.debug) {
+                        out.debug = {
+                            lines: lines.map(function (l) { return l.text.trim() + ' (' + Math.round(l.confidence) + ')'; }),
+                            segmented: passes.filter(function (p) { return p.segmented; }).map(function (p) { return p.canvas.toDataURL(); })
+                        };
+                    }
+                    return out;
                 });
             });
         };

@@ -155,6 +155,112 @@ class VehicleController extends Controller
         }
     }
 
+    /**
+     * Match number-plate OCR readings against registered vehicles.
+     *
+     * OCR on real plates often gets one character wrong in a predictable way
+     * (a condensed "9" read as "3", "0" as "O"/"D", "1" as "7"...). The
+     * scanner sends all its candidate readings, best first; this returns
+     *  - match: a registered number to use, when one candidate is registered
+     *    exactly, or exactly one registered number is a single typical OCR
+     *    confusion away from the readings;
+     *  - suggestions: other registered numbers that are close, for staff to pick.
+     */
+    public function matchPlate(Request $request)
+    {
+        $request->validate([
+            'candidates' => 'required|array|max:10',
+            'candidates.*' => 'string|max:20',
+        ]);
+
+        $compact = fn ($s) => preg_replace('/[^a-z0-9]/', '', strtolower((string) $s));
+        $candidates = array_values(array_unique(array_filter(array_map($compact, $request->candidates))));
+        if (!$candidates) {
+            return ['match' => null, 'how' => null, 'suggestions' => []];
+        }
+
+        $byCompact = [];
+        foreach (UserVehicle::pluck('registration_number') as $reg) {
+            $key = $compact($reg);
+            if ($key !== '' && !isset($byCompact[$key])) {
+                $byCompact[$key] = $reg;
+            }
+        }
+
+        // Near misses of the top readings (cost: 0.5 per typical OCR confusion,
+        // 1 per other substitution / missing / extra character).
+        $near = [];
+        $top = array_slice($candidates, 0, 3);
+        foreach ($byCompact as $key => $reg) {
+            $best = INF;
+            foreach ($top as $rank => $cand) {
+                if (abs(strlen($cand) - strlen($key)) > 1) {
+                    continue;
+                }
+                $best = min($best, self::ocrDistance($cand, $key) + $rank * 0.25);
+            }
+            if ($best <= 1.0) {
+                $near[$reg] = $best;
+            }
+        }
+        asort($near);
+
+        // 1. A reading that is registered exactly, in OCR ranking order.
+        foreach ($candidates as $cand) {
+            if (isset($byCompact[$cand])) {
+                $match = $byCompact[$cand];
+                unset($near[$match]);
+                return ['match' => $match, 'how' => 'exact', 'suggestions' => array_slice(array_keys($near), 0, 3)];
+            }
+        }
+
+        // 2. One clear near miss: a single typical confusion, and nothing else as close.
+        $regs = array_keys($near);
+        $match = null;
+        if ($regs) {
+            $first = $near[$regs[0]];
+            $second = isset($regs[1]) ? $near[$regs[1]] : INF;
+            if ($first <= 0.5 && $second - $first >= 0.5) {
+                $match = array_shift($regs);
+            }
+        }
+
+        return ['match' => $match, 'how' => $match ? 'similar' : null, 'suggestions' => array_slice($regs, 0, 3)];
+    }
+
+    /** Edit distance where swapping commonly-confused plate characters is cheap. */
+    private static function ocrDistance(string $a, string $b): float
+    {
+        static $groups = ['0oduq', '1il7tj', '2z', '389b', '8b', '5s', '6g', '4a'];
+        $subCost = function ($x, $y) use ($groups) {
+            if ($x === $y) {
+                return 0.0;
+            }
+            foreach ($groups as $g) {
+                if (str_contains($g, $x) && str_contains($g, $y)) {
+                    return 0.5;
+                }
+            }
+            return 1.0;
+        };
+
+        $la = strlen($a);
+        $lb = strlen($b);
+        $prev = range(0, $lb);
+        for ($i = 1; $i <= $la; $i++) {
+            $cur = [$i];
+            for ($j = 1; $j <= $lb; $j++) {
+                $cur[$j] = min(
+                    $prev[$j] + 1,
+                    $cur[$j - 1] + 1,
+                    $prev[$j - 1] + $subCost($a[$i - 1], $b[$j - 1])
+                );
+            }
+            $prev = $cur;
+        }
+        return (float) $prev[$lb];
+    }
+
     public function searchVehicleByName(Request $request)
     {
         if(!empty($request->q)){

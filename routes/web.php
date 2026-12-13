@@ -106,6 +106,9 @@ Route::group(['prefix' => '', 'middleware' => 'auth'], function () {
             // customer phone duplicate check (used by the add/edit service form)
             Route::post('/check-phone', [ServiceController::class, 'checkPhoneDuplicate'])->name('admin.services.check_phone');
 
+            // match number-plate OCR readings against registered vehicles (used by the plate scanner)
+            Route::post('/match-plate', [VehicleController::class, 'matchPlate'])->name('admin.services.match_plate');
+
             // service types / rates
             Route::get('/types', [ServiceTypeController::class, 'index'])->name('admin.services.types.list');
             Route::post('/types/update-price', [ServiceTypeController::class, 'updatePrice'])->name('admin.services.types.update_price')->middleware('role:admin|manager');
