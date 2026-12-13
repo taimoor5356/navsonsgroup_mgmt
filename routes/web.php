@@ -53,7 +53,6 @@ Route::get('/manifest.json', function () {
         ->header('Content-Type', 'application/manifest+json');
 })->name('pwa.manifest');
 
-Route::post('search-vehicle', [VehicleController::class, 'searchVehicleByNumber'])->name('search_vehicle_by_number');
 Route::post('search-vehicle-by-name', [VehicleController::class, 'searchVehicleByName'])->name('search_vehicle_by_name');
 Route::post('search-vehicle-by-brand-name', [VehicleController::class, 'searchVehicleByBrandName'])->name('search_vehicle_brand_by_name');
 
@@ -63,6 +62,10 @@ Route::get('/brands', [VehicleController::class, 'brands'])->name('brands');
 Route::get('/models', [VehicleController::class, 'models'])->name('models');
 
 Route::group(['prefix' => '', 'middleware' => 'auth'], function () {
+    // Vehicle lookup by registration number: returns the owner's name, phone
+    // and address, so it must not be reachable without logging in.
+    Route::post('search-vehicle', [VehicleController::class, 'searchVehicleByNumber'])->name('search_vehicle_by_number');
+
     //Admin Routes
     Route::group(['prefix' => 'admin'], function () {
         //Dashboard Routes

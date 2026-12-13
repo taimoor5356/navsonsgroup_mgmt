@@ -61,7 +61,9 @@
             color: #696cff;
         }
         .color-picker-menu {
-            min-width: 16rem;
+            min-width: 17rem;
+            max-height: 60vh;
+            overflow-y: auto;
         }
         .color-picker-menu.show {
             display: grid;
@@ -272,16 +274,26 @@
         @php
             $vehicleColors = [
                 'White' => '#ffffff',
+                'Pearl White' => 'linear-gradient(135deg, #ffffff, #ece6da)',
                 'Silver' => 'linear-gradient(135deg, #e8e8e8, #a9a9a9)',
                 'Grey' => '#808080',
+                'Gunmetal' => '#4a4f55',
                 'Black' => '#111111',
                 'Red' => '#d32f2f',
+                'Maroon' => '#7b1c2b',
                 'Blue' => '#1e5bc6',
+                'Navy Blue' => '#1b2a5c',
+                'Sky Blue' => '#7cc4ef',
                 'Green' => '#2e7d32',
                 'Golden' => 'linear-gradient(135deg, #f3d77a, #b8860b)',
+                'Champagne' => 'linear-gradient(135deg, #f1e3c6, #cdb88f)',
+                'Beige' => '#d8c8a8',
+                'Brown' => '#6d4c32',
+                'Bronze' => 'linear-gradient(135deg, #cd8f52, #8c5a2b)',
                 'Yellow' => '#fbc02d',
-                'Pink' => '#ec6fa8',
                 'Orange' => '#f57c00',
+                'Pink' => '#ec6fa8',
+                'Purple' => '#6a3d9a',
             ];
         @endphp
         <div class="input-group input-group-merge">
