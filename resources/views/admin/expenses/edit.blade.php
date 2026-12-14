@@ -8,7 +8,7 @@
     @include('_messages')
     <div class="row">
         <div class="col-xl">
-            <form method="POST" action="{{url('admin/expenses/update', [$record->id])}}">
+            <form method="POST" action="{{ route('admin.expenses.update', $record->id) }}">
                 <div class="card mb-4">
                     <div class="card-header d-flex justify-content-between align-items-center">
                         <h5 class="mb-0">Edit Expense</h5>

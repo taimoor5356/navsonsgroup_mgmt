@@ -49,14 +49,9 @@ class UserController extends Controller
             ->addColumn('email', function ($row) {
                 return ucwords($row->email);
             })
-            ->addColumn('total_salary', function ($row) {
-                return number_format(20000, 2);
-            })
-            ->addColumn('loan', function ($row) {
-                return ucwords($row->expenses?->sum('amount'));
-            })
-            ->addColumn('salary_left', function ($row) {
-                return number_format((20000 - $row->expenses?->sum('amount')), 2);
+            ->addColumn('role_name', function ($row) {
+                // Salary, advances and fines now live on the Employees page.
+                return ucwords(str_replace('_', ' ', $row->role?->name ?? '—'));
             })
             ->addColumn('total_services', function ($row) {
                 return $row->services_count ?? 0;

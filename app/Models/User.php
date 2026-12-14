@@ -120,6 +120,24 @@ class User extends Authenticatable
     {
         return $this->hasMany(Fine::class, 'user_id', 'id');
     }
+
+    public function employee_detail()
+    {
+        return $this->hasOne(EmployeeDetail::class, 'user_id', 'id');
+    }
+
+    /**
+     * Employees. Some employee accounts only have user_type pointing at the
+     * "employee" role and no Spatie role assigned (and the reverse), so match
+     * either.
+     */
+    public function scopeEmployee(Builder $query)
+    {
+        return $query->where(function ($q) {
+            $q->whereHas('role', fn ($r) => $r->where('name', 'employee'))
+              ->orWhereHas('roles', fn ($r) => $r->where('name', 'employee'));
+        });
+    }
     
     public function user_address()
     {

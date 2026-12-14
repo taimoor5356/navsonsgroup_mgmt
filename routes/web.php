@@ -22,6 +22,9 @@ use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\DetailedReportController;
 use App\Http\Controllers\PreviousPaymentController;
 use App\Http\Controllers\AmountTransactionController;
+use App\Http\Controllers\EmployeeController;
+use App\Http\Controllers\InventoryItemController;
+use App\Http\Controllers\InventoryCategoryController;
 
 /*
 |--------------------------------------------------------------------------
@@ -117,6 +120,11 @@ Route::group(['prefix' => '', 'middleware' => 'auth'], function () {
             Route::post('/types/update-price', [ServiceTypeController::class, 'updatePrice'])->name('admin.services.types.update_price')->middleware('role:admin|manager');
         });
 
+        // Old expense links (before expenses moved under /accounts) -> new location.
+        Route::get('/expenses/{path?}', function ($path = 'list') {
+            return redirect('admin/accounts/expenses/' . $path, 301);
+        })->where('path', '.*');
+
         //Accounts Routes
         Route::group(['prefix' => '/accounts'], function () {
 
@@ -173,6 +181,31 @@ Route::group(['prefix' => '', 'middleware' => 'auth'], function () {
                 Route::get('/restore/{id}', [PaymentModeController::class, 'restore'])->name('admin.payment_modes.restore')->middleware('role:admin');
                 Route::post('/export', [PaymentModeController::class, 'export'])->name('admin.payment_modes.export');
             });
+        });
+        //Inventory Routes (car wash items, tools, fluids, ...)
+        Route::group(['prefix' => '/inventory'], function () {
+            Route::get('/items', [InventoryItemController::class, 'index'])->name('admin.inventory.items.list');
+            Route::get('/items/create', [InventoryItemController::class, 'create'])->name('admin.inventory.items.create')->middleware('role:admin|manager');
+            Route::post('/items/store', [InventoryItemController::class, 'store'])->name('admin.inventory.items.store')->middleware('role:admin|manager');
+            Route::get('/items/edit/{id}', [InventoryItemController::class, 'edit'])->name('admin.inventory.items.edit')->middleware('role:admin|manager');
+            Route::post('/items/update/{id}', [InventoryItemController::class, 'update'])->name('admin.inventory.items.update')->middleware('role:admin|manager');
+            Route::post('/items/status/{id}', [InventoryItemController::class, 'updateStatus'])->name('admin.inventory.items.status')->middleware('role:admin|manager');
+            Route::post('/items/delete', [InventoryItemController::class, 'destroy'])->name('admin.inventory.items.destroy')->middleware('role:admin');
+
+            Route::get('/categories', [InventoryCategoryController::class, 'index'])->name('admin.inventory.categories.list');
+            Route::post('/categories/store', [InventoryCategoryController::class, 'store'])->name('admin.inventory.categories.store')->middleware('role:admin|manager');
+            Route::get('/categories/edit/{id}', [InventoryCategoryController::class, 'edit'])->name('admin.inventory.categories.edit')->middleware('role:admin|manager');
+            Route::post('/categories/update/{id}', [InventoryCategoryController::class, 'update'])->name('admin.inventory.categories.update')->middleware('role:admin|manager');
+            Route::post('/categories/delete', [InventoryCategoryController::class, 'destroy'])->name('admin.inventory.categories.destroy')->middleware('role:admin');
+        });
+        //Employee Routes (salary and personal details are for admin/manager only)
+        Route::group(['prefix' => '/employees', 'middleware' => 'role:admin|manager'], function () {
+            Route::get('/list', [EmployeeController::class, 'index'])->name('admin.employees.list');
+            Route::get('/create', [EmployeeController::class, 'create'])->name('admin.employees.create')->middleware('role:admin');
+            Route::post('/store', [EmployeeController::class, 'store'])->name('admin.employees.store')->middleware('role:admin');
+            Route::get('/show/{id}', [EmployeeController::class, 'show'])->name('admin.employees.show');
+            Route::get('/edit/{id}', [EmployeeController::class, 'edit'])->name('admin.employees.edit')->middleware('role:admin');
+            Route::post('/update/{id}', [EmployeeController::class, 'update'])->name('admin.employees.update')->middleware('role:admin');
         });
         //ACL Routes
         Route::group(['prefix' => '/acl'], function () {

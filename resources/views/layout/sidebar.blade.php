@@ -58,7 +58,7 @@
             url('admin/accounts/create')
         ];
 
-        $isActive = in_array($currentUrl, $menuUrls);
+        $isActive = in_array($currentUrl, $menuUrls) || Request::is('admin/accounts/*');
     @endphp
 
     <li class="menu-item {{ $isActive ? 'active open' : '' }}">
@@ -70,6 +70,11 @@
         <li class="menu-item {{ $currentUrl == url('admin/accounts/expenses/list') ? 'active' : '' }}">
           <a href="{{ url('admin/accounts/expenses/list') }}" class="menu-link">
             <div data-i18n="Basic Inputs">Expenses</div>
+          </a>
+        </li>
+        <li class="menu-item {{ Request::is('admin/accounts/expenses/expense-names*') ? 'active' : '' }}">
+          <a href="{{ route('admin.expense_name.list') }}" class="menu-link">
+            <div data-i18n="Basic Inputs">Expense Names</div>
           </a>
         </li>
         <li class="menu-item {{ $currentUrl == url('admin/accounts/fines/list') ? 'active' : '' }}">
@@ -85,28 +90,24 @@
       </ul>
     </li>
 
-    {{-- Inventory menu hidden: there is no inventory feature yet (no routes,
-         pages or tables), so its Items / Categories links only led to 404s.
-         Restore this block once inventory pages exist.
-    <li class="menu-item @if(Request::url() == url('admin/inventory/list') || Request::url() == url('admin/inventory/create')) active open @endif">
+    <li class="menu-item {{ Request::is('admin/inventory/*') ? 'active open' : '' }}">
       <a href="javascript:void(0);" class="menu-link menu-toggle">
         <i class="menu-icon tf-icons bx bx-box"></i>
         <div data-i18n="Form Elements">Inventory</div>
       </a>
       <ul class="menu-sub">
-        <li class="menu-item @if(Request::url() == url('admin/inventory/expenses')) active @endif">
-          <a href="{{url('admin/inventory/expenses')}}" class="menu-link">
+        <li class="menu-item {{ Request::is('admin/inventory/items*') ? 'active' : '' }}">
+          <a href="{{ route('admin.inventory.items.list') }}" class="menu-link">
             <div data-i18n="Basic Inputs">Items</div>
           </a>
         </li>
-        <li class="menu-item @if(Request::url() == url('admin/inventory/fines')) active @endif">
-          <a href="{{url('admin/inventory/fines')}}" class="menu-link">
+        <li class="menu-item {{ Request::is('admin/inventory/categories*') ? 'active' : '' }}">
+          <a href="{{ route('admin.inventory.categories.list') }}" class="menu-link">
             <div data-i18n="Basic Inputs">Categories</div>
           </a>
         </li>
       </ul>
     </li>
-    --}}
     <!-- <li class="menu-item @if(Request::url() == url('admin/expenses/list') || Request::url() == url('admin/expenses/create') || Request::segment(2) == 'expenses') active @endif">
       <a href="{{url('admin/expenses/list')}}" class="menu-link">
         <i class="menu-icon tf-icons bx bx-cut"></i>
@@ -119,7 +120,7 @@
         <div data-i18n="Basic">Inventory</div>
       </a>
     </li> -->
-    <li class="menu-item @if(Request::url() == url('admin/users/list/users') || Request::url() == url('admin/users/list/customers') || Request::url() == url('admin/users/create')) active open @endif">
+    <li class="menu-item @if(Request::url() == url('admin/users/list/users') || Request::url() == url('admin/users/list/customers') || Request::url() == url('admin/users/create') || Request::is('admin/employees/*')) active open @endif">
       <a href="javascript:void(0);" class="menu-link menu-toggle">
         <i class="menu-icon tf-icons bx bx-group"></i>
         <div data-i18n="Form Elements">Users</div>
@@ -130,9 +131,16 @@
             <div data-i18n="Basic Inputs">Customers</div>
           </a>
         </li>
+        @if (Auth::user()->hasRole(['admin', 'manager']))
+        <li class="menu-item {{ Request::is('admin/employees/*') ? 'active' : '' }}">
+          <a href="{{ route('admin.employees.list') }}" class="menu-link">
+            <div data-i18n="Basic Inputs">Employees</div>
+          </a>
+        </li>
+        @endif
         <li class="menu-item @if(Request::url() == url('admin/users/list/users')) active @endif">
           <a href="{{ url('admin/users/list/users') }}" class="menu-link">
-            <div data-i18n="Basic Inputs">Users (Employees)</div>
+            <div data-i18n="Basic Inputs">Login Accounts</div>
           </a>
         </li>
       </ul>

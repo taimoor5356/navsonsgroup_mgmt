@@ -5,22 +5,20 @@
 @section('content')
 
 <div class="container-fluid flex-grow-1 container-p-y">
+    @include('_messages')
     <div class="row">
         <div class="col-12 d-flex justify-content-between">
             <div class="breadcrumb-list">
                 <h4 class="fw-bold py-3 mb-4"><span class="text-dark fw-light">{{$header_title}}</span></h4>
             </div>
             <div class="butns">
-                <a href="{{url('admin/expenses/create')}}" class="btn btn-primary">Add New</a>
-                <a href="{{url('admin/expenses/expense-names/create')}}" class="btn btn-danger">Add New Expense Names</a>
+                <a href="{{ route('admin.expenses.create') }}" class="btn btn-primary">Add New</a>
+                <a href="{{ route('admin.expense_name.list') }}" class="btn btn-outline-primary">Expense Names</a>
             </div>
         </div>
     </div>
     <!-- Responsive Table -->
     <div class="card">
-        <div class="card-header">
-            <a href="{{url('admin/expenses/expense-names/list')}}" class="btn btn-primary">View Expense Names</a>
-        </div>
         <div class="card-body p-2">
             <div class="table-responsive text-nowrap">
                 <table class="table data-table display responsive nowrap" width="100%">
@@ -59,7 +57,7 @@ $(document).ready(function() {
             serverSide: true,
             scrollX: true,
             ajax: {
-                url: "{{url('admin/accounts/expenses/list')}}",
+                url: "{{ route('admin.expenses.list') }}",
             },
             pageLength: 10,       // show 10 records
             lengthChange: false,   // hide "Show X entries" dropdown

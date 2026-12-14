@@ -90,7 +90,7 @@ class FineController extends Controller
     private function formOptions(): array
     {
         return [
-            'employees' => User::whereHas('roles', fn ($q) => $q->where('name', 'employee'))
+            'employees' => User::employee()
                 ->orderBy('name')->get(['id', 'name']),
             'vehicles' => UserVehicle::with('vehicle')
                 ->whereHas('services', fn ($q) => $q->where('complain', 1))

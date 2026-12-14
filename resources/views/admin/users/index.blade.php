@@ -36,9 +36,7 @@
                             <th>#</th>
                             <th>Name</th>
                             <th>Email</th>
-                            @if(request()->route('type') == 'users')<th>Total Salary</th>@endif
-                            @if(request()->route('type') == 'users')<th>Loan Amount</th>@endif
-                            @if(request()->route('type') == 'users')<th>Salary Left</th>@endif
+                            @if(request()->route('type') == 'users')<th>Role</th>@endif
                             @if(request()->route('type') == 'customers')<th>Total Services</th>@endif
                             <th>Phone</th>
                             <th>Actions</th>
@@ -93,20 +91,8 @@
                     },
                     @if(request()->route('type') == 'users')
                     {
-                        name: 'total_salary',
-                        data: 'total_salary'
-                    },
-                    @endif
-                    @if(request()->route('type') == 'users')
-                    {
-                        name: 'loan',
-                        data: 'loan'
-                    },
-                    @endif
-                    @if(request()->route('type') == 'users')
-                    {
-                        name: 'salary_left',
-                        data: 'salary_left'
+                        name: 'role_name',
+                        data: 'role_name'
                     },
                     @endif
                     @if(request()->route('type') == 'customers')

@@ -19,6 +19,7 @@
             <div>
                 Expense Name
             </div>
+            <a href="{{ route('admin.expense_name.list') }}" class="text-primary text-capitalize small" target="_blank">Manage names</a>
         </label>
         <!-- <label class="form-label" for="name">Name</label>
         <div class="input-group input-group-merge">
@@ -31,11 +32,13 @@
         </select>
     </div>
     <div class="mb-3 col-md-4 col-12">
-        <label class="form-label" for="user_id">Select User</label>
+        {{-- Pick an employee to record an advance against them (shown on their employee page). --}}
+        @php $selectedEmployee = old('user_id', isset($record) ? $record->user_id : request('user_id')); @endphp
+        <label class="form-label" for="user_id">Employee <small class="text-muted">(for advances)</small></label>
         <select name="user_id" id="user-id" class="form-control">
-            <option value="" selected disabled>Select User</option>
-            @foreach (\App\Models\User::where('user_type', 5)->get() as $user)
-                <option value="{{$user->id}}" @isset($record){{$user->id == $record->user_id ? 'selected' : ''}}@endisset>{{$user->name}}</option>
+            <option value="" {{ $selectedEmployee ? '' : 'selected' }}>None</option>
+            @foreach (\App\Models\User::employee()->orderBy('name')->get() as $user)
+                <option value="{{$user->id}}" {{ (string) $selectedEmployee === (string) $user->id ? 'selected' : '' }}>{{ ucwords($user->name) }}</option>
             @endforeach
         </select>
     </div>
@@ -43,14 +46,14 @@
         <label class="form-label" for="amount">Amount</label>
         <div class="input-group input-group-merge">
             <span id="amount2" class="input-group-text"><i class="bx bx-money"></i></span>
-            <input type="number" value="{{isset($record) ? $record->amount : ''}}" name="amount" class="form-control" id="amount" placeholder="Enter amount" aria-label="amount" aria-describedby="amount2" required>
+            <input type="number" value="{{ old('amount', isset($record) ? $record->amount : '') }}" name="amount" class="form-control" id="amount" placeholder="Enter amount" aria-label="amount" aria-describedby="amount2" required>
         </div>
     </div>
     <div class="mb-3 col-md-4 col-12">
         <label class="form-label" for="description">Description</label>
         <div class="input-group input-group-merge">
             <span id="description2" class="input-group-text"><i class="bx bx-pencil"></i></span>
-            <input type="text" value="{{isset($record) ? $record->description : ''}}" name="description" class="form-control" id="description" placeholder="Enter description" aria-label="description" aria-describedby="description2" required>
+            <input type="text" value="{{ old('description', isset($record) ? $record->description : '') }}" name="description" class="form-control" id="description" placeholder="Enter description" aria-label="description" aria-describedby="description2" required>
         </div>
     </div>
     <div class="mb-3 col-md-4 col-12">
@@ -71,7 +74,7 @@
     <div class="mb-3 col-md-4 col-12">
         <label class="form-label" for="date">Date</label>
         <div class="input-group input-group-merge">
-            <input type="datetime-local" value="{{isset($record) ? $record->created_at : ''}}" name="date" class="form-control" id="date" placeholder="Enter date" aria-label="description" aria-describedby="description2">
+            <input type="datetime-local" value="{{ old('date', isset($record) && $record->created_at ? \Carbon\Carbon::parse($record->created_at)->format('Y-m-d\TH:i') : '') }}" name="date" class="form-control" id="date" placeholder="Enter date" aria-label="description" aria-describedby="description2">
         </div>
     </div>
 </div>
@@ -80,8 +83,9 @@
 <script>
 $(document).ready(function () {
     // Blade variables for edit case
-    var selectedExpenseType = "{{ $record->expense_type_id ?? '' }}";
-    var selectedExpenseName = "{{ $record->expense_name_id ?? '' }}";
+    // Coming from an employee's "Record advance" button: default to the advance type.
+    var selectedExpenseType = "{{ $record->expense_type_id ?? old('expense_type_id', request('user_id') ? \App\Models\ExpenseType::where('name', 'employee_advance')->value('id') : '') }}";
+    var selectedExpenseName = "{{ old('expense_name_id', $record->expense_name_id ?? '') }}";
 
     // On change -> fetch expense names
     $(document).on('change', '#expense-type', function() {
@@ -96,12 +100,15 @@ $(document).ready(function () {
                 },
                 success:function(response) {
                     if (response.status == true) {
-                        var _html = `<option value="" disabled>Expense Name</option>`;
+                        var $select = $('#expense-name-id').empty();
+                        if (!response.data.length) {
+                            $select.append($('<option value="" selected disabled>').text('No names for this type yet: use "Manage names"'));
+                            return;
+                        }
+                        $select.append($('<option value="" disabled>').text('Expense Name').prop('selected', !selectedExpenseName));
                         response.data.forEach(d => {
-                            let selected = (d.id == selectedExpenseName) ? 'selected' : '';
-                            _html += `<option value="${d.id}" ${selected}>${d.name}</option>`;
+                            $select.append($('<option>').val(d.id).text(d.name).prop('selected', d.id == selectedExpenseName));
                         });
-                        $('#expense-name-id').html(_html);
                     }
                 }
             });
