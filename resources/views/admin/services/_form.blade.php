@@ -112,7 +112,8 @@
         .year-option:hover {
             background-color: rgba(67, 89, 113, .08);
         }
-        .existing-pic-preview {
+        .existing-pic-preview,
+        .payment-screenshot-preview {
             display: block;
             max-height: 90px;
             border-radius: .375rem;
@@ -335,12 +336,9 @@
         @if (isset($record) && $vehiclePicPath)
             <img src="{{ asset('storage/' . $vehiclePicPath) }}" class="existing-pic-preview" alt="Current vehicle photo">
         @endif
-        <div class="input-group">
-            <input type="file" name="vehicle_pic" id="vehicle-pic" class="form-control" accept="image/png,image/jpeg,image/jpg" capture="environment">
-            <button type="button" class="btn btn-outline-primary camera-capture-btn" data-target-input="vehicle-pic" title="Take Photo">
-                <i class="bx bx-camera"></i>
-            </button>
-        </div>
+        {{-- Plain photo upload (opens the rear camera on phones). Plates are
+             scanned with the button next to the registration number. --}}
+        <input type="file" name="vehicle_pic" id="vehicle-pic" class="form-control" accept="image/png,image/jpeg,image/jpg" capture="environment">
     </div>
 
     <div class="col-12">
@@ -435,10 +433,27 @@
             <select name="payment_mode_id" id="payment_mode_id" class="form-control hidden-input" required>
                 <option value="" selected disabled>Payment Mode</option>
                 @foreach (\App\Models\PaymentMode::get() as $paymentMode)
-                    <option value="{{$paymentMode->id}}" {{ old('payment_mode_id', isset($record) ? $paymentModeId : '') == $paymentMode->id ? 'selected' : '' }}>{{strtoupper(str_replace('_', ' ', $paymentMode->name))}}</option>
+                    <option value="{{$paymentMode->id}}" data-online="{{ $paymentMode->isOnline() ? 1 : 0 }}" {{ old('payment_mode_id', isset($record) ? $paymentModeId : '') == $paymentMode->id ? 'selected' : '' }}>{{strtoupper(str_replace('_', ' ', $paymentMode->name))}}</option>
                 @endforeach
             </select>
         </div>
+    </div>
+    {{-- Online payments (anything but cash) need a screenshot of the payment. --}}
+    @php $paymentScreenshotPath = isset($record) ? $record->payment_screenshot : null; @endphp
+    <div class="mb-3 col-md-6 col-12 d-none" id="payment-screenshot-wrap" data-has-existing="{{ $paymentScreenshotPath ? 1 : 0 }}">
+        <label class="form-label" for="payment-screenshot">
+            Payment Screenshot <span class="text-danger">*</span>
+        </label>
+        @if ($paymentScreenshotPath)
+            <a href="{{ asset('storage/' . $paymentScreenshotPath) }}" target="_blank" class="d-inline-block mb-2" id="payment-screenshot-existing">
+                <img src="{{ asset('storage/' . $paymentScreenshotPath) }}" class="existing-pic-preview" alt="Current payment screenshot">
+            </a>
+        @endif
+        <input type="file" name="payment_screenshot" id="payment-screenshot" class="form-control" accept="image/png,image/jpeg,image/jpg,image/webp">
+        <small class="text-muted d-block mt-1" id="payment-screenshot-help">
+            {{ $paymentScreenshotPath ? 'A screenshot is on file. Choose a new one only to replace it.' : 'Required for JazzCash, EasyPaisa and bank transfer payments.' }}
+        </small>
+        <img id="payment-screenshot-preview" class="payment-screenshot-preview d-none mt-2" alt="Selected payment screenshot">
     </div>
     <div class="col-12">
         <h6 class="form-section-title">Customer Details</h6>
@@ -771,14 +786,6 @@
                 });
         }
 
-        // Photo chosen from the file browser for Vehicle Photo (camera captures
-        // call runPlateOcr directly with the guide-box crop instead).
-        $(document).on('change', '#vehicle-pic', function () {
-            if (this.files && this.files[0]) {
-                runPlateOcr(this.files[0], { mode: 'photo' });
-            }
-        });
-
         // Fallback for the scan button when the in-page camera isn't available
         // (non-HTTPS or old browser): the phone's own camera app via a file input.
         $(document).on('change', '#plate-photo-input', function () {
@@ -789,7 +796,7 @@
         });
 
         // ------------------------------------------------------------------
-        // In-page camera capture: lets staff take a photo directly (vehicle,
+        // In-page camera capture: lets staff take a photo directly (plate scan,
         // person, CNIC) instead of only picking an existing file. Falls back
         // silently to the plain file input (with its native `capture`
         // attribute) when getUserMedia isn't available — e.g. non-HTTPS
@@ -807,7 +814,7 @@
             });
         } else {
             var cameraStream = null;
-            // An <input type=file> id ('vehicle-pic', 'user-pic', 'cnic-pic'), or
+            // An <input type=file> id ('user-pic', 'cnic-pic'), or
             // PLATE_SCAN for the scan button next to the registration number.
             var PLATE_SCAN = '__plate_scan__';
             var cameraTargetInputId = null;
@@ -816,7 +823,7 @@
             var capturedPlateCrop = null; // guide box frozen at the moment of capture
 
             function usesPlateGuide() {
-                return cameraTargetInputId === PLATE_SCAN || cameraTargetInputId === 'vehicle-pic';
+                return cameraTargetInputId === PLATE_SCAN;
             }
 
             function setLocalPreview(inputSelector, blobUrl) {
@@ -1080,10 +1087,6 @@
 
                     setLocalPreview('#' + target, URL.createObjectURL(blob));
 
-                    if (target === 'vehicle-pic') {
-                        runPlateOcr(snapshot, { crop: crop, mode: crop ? 'plate' : 'photo' });
-                    }
-
                     closeModal();
                 }, 'image/jpeg', 0.9);
             });
@@ -1266,6 +1269,7 @@
                         setPlateStatus();
                         toggleDiscountInputs();
                         computeCharges();
+                        togglePaymentScreenshot();
                     }
                 },
                 error: function(xhr) {
@@ -1275,6 +1279,30 @@
                 }
             });
         });
+
+        // Payment screenshot: shown and required for online payments only.
+        function togglePaymentScreenshot() {
+            var $wrap = $('#payment-screenshot-wrap');
+            var online = $('#payment_mode_id option:selected').data('online') == 1;
+            var hasExisting = $wrap.data('has-existing') == 1;
+            $wrap.toggleClass('d-none', !online);
+            $('#payment-screenshot').prop('required', online && !hasExisting);
+            if (!online) {
+                $('#payment-screenshot').val('').removeClass('is-invalid');
+                $('#payment-screenshot-preview').addClass('d-none').attr('src', '');
+            }
+        }
+        $(document).on('change', '#payment_mode_id', togglePaymentScreenshot);
+        $(document).on('change', '#payment-screenshot', function() {
+            var file = this.files && this.files[0];
+            var $preview = $('#payment-screenshot-preview');
+            if (file && file.type.indexOf('image/') === 0) {
+                $preview.attr('src', URL.createObjectURL(file)).removeClass('d-none');
+            } else {
+                $preview.addClass('d-none').attr('src', '');
+            }
+        });
+        togglePaymentScreenshot();
 
         $(document).on('change', '#service_type, #vehicle-category, #diesel-checkbox, #polish-checkbox', computeCharges);
         $(document).on('change', '#discount-type', function() {

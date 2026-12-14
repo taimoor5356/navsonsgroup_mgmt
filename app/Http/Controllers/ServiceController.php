@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use Closure;
 use DataTables;
 use App\Models\User;
+use App\Models\PaymentMode;
 use App\Models\Service;
 use App\Models\ServiceAddonRate;
 use App\Models\ServiceCategoryRate;
@@ -19,6 +20,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rule;
 
 class ServiceController extends Controller
 {
@@ -126,8 +128,12 @@ class ServiceController extends Controller
                     $options .= '<option value="'.$mode->id.'" '.$selected.'>'.strtoupper(str_replace('_', ' ', $mode->name)).'</option>';
                 }
 
-                return '<select class="payment-mode-update payment-mode" 
+                $select = '<select class="payment-mode-update payment-mode" 
                                 data-service-id="'.$row->id.'">'.$options.'</select>';
+                if ($row->payment_screenshot) {
+                    $select .= ' <a href="' . e(asset('storage/' . $row->payment_screenshot)) . '" target="_blank" title="View payment screenshot" class="ms-1"><i class="bx bx-receipt"></i></a>';
+                }
+                return $select;
             })
             ->addColumn('vehicle_name', function ($row) {
                 return ucwords($row->user_vehicle?->vehicle?->name);
@@ -252,8 +258,10 @@ class ServiceController extends Controller
             'vehicle_pic'                 => 'nullable|image|mimes:jpeg,png,jpg|max:2048',
             'user_pic'                    => 'nullable|image|mimes:jpeg,png,jpg|max:2048',
             'cnic_pic'                    => 'nullable|image|mimes:jpeg,png,jpg|max:2048',
+            'payment_screenshot'          => $this->paymentScreenshotRule($request, null),
         ], [
             'customer_phone.digits' => 'Phone number must be exactly 11 digits.',
+            'payment_screenshot.required' => 'Upload the payment screenshot for online payments (JazzCash, EasyPaisa, bank transfer).',
         ]);
 
         $phone = preg_replace('/\D/', '', $request->customer_phone);
@@ -457,6 +465,7 @@ class ServiceController extends Controller
                 'collected_amount' => 0,
                 'payment_mode_id'  => $request->payment_mode_id,
                 'payment_status'   => 0,
+                'payment_screenshot' => $this->resolveUploadedPath($request, 'payment_screenshot', null, 'services/payment_screenshots'),
                 'overtime'   => $request->filled('overtime') ? 1 : 0,
                 'created_at' => !empty($request->date) ? Carbon::parse($request->date) : now(),
                 'updated_at' => !empty($request->date) ? Carbon::parse($request->date) : now(),
@@ -531,8 +540,10 @@ class ServiceController extends Controller
             'vehicle_pic'                 => 'nullable|image|mimes:jpeg,png,jpg|max:2048',
             'user_pic'                    => 'nullable|image|mimes:jpeg,png,jpg|max:2048',
             'cnic_pic'                    => 'nullable|image|mimes:jpeg,png,jpg|max:2048',
+            'payment_screenshot'          => $this->paymentScreenshotRule($request, $service),
         ], [
             'customer_phone.digits' => 'Phone number must be exactly 11 digits.',
+            'payment_screenshot.required' => 'Upload the payment screenshot for online payments (JazzCash, EasyPaisa, bank transfer).',
         ]);
 
         $phone = preg_replace('/\D/', '', $request->customer_phone);
@@ -636,6 +647,7 @@ class ServiceController extends Controller
             $service->discount_value = $discountValue;
             $service->discount_reason = !empty($request->discount_reason) ? strtolower($request->discount_reason) : null;
             $service->payment_mode_id = $request->payment_mode_id;
+            $service->payment_screenshot = $this->resolveUploadedPath($request, 'payment_screenshot', $service->payment_screenshot, 'services/payment_screenshots');
             $service->overtime = $request->filled('overtime') ? 1 : 0;
             $service->created_at = !empty($request->date) ? Carbon::parse($request->date)->format('Y-m-d H:i:s') : Carbon::parse($service->created_at)->format('Y-m-d H:i:s');
             $service->updated_at = !empty($request->date) ? Carbon::parse($request->date)->format('Y-m-d H:i:s') : Carbon::parse($service->updated_at)->format('Y-m-d H:i:s');
@@ -858,6 +870,18 @@ class ServiceController extends Controller
                 $fail('The discount amount must be a valid positive number.');
             }
         };
+    }
+
+    /**
+     * Online payments (anything but cash) need a screenshot of the payment.
+     * When editing, a screenshot already on file is enough.
+     */
+    private function paymentScreenshotRule(Request $request, ?Service $service): array
+    {
+        $required = PaymentMode::isOnlineId($request->payment_mode_id)
+            && !($service && $service->payment_screenshot);
+
+        return [Rule::requiredIf($required), 'nullable', 'image', 'mimes:jpeg,png,jpg,webp', 'max:5120'];
     }
 
     /**
