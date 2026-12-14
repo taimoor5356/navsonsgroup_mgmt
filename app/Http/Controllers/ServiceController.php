@@ -450,7 +450,8 @@ class ServiceController extends Controller
 
             $charges = (float) $rate
                 + ($request->filled('diesel') ? (float) ($addonRates['diesel']->price ?? 0) : 0)
-                + ($request->filled('polish') ? (float) ($addonRates['polish']->price ?? 0) : 0);
+                + ($request->filled('polish') ? (float) ($addonRates['polish']->price ?? 0) : 0)
+                + ($request->filled('vaccum') ? (float) ($addonRates['vaccum']->price ?? 0) : 0);
 
             // discount_type decides how discount_value is interpreted: a fixed percentage
             // (validated against the preset list) or a direct Rs. amount.
@@ -468,6 +469,7 @@ class ServiceController extends Controller
                 'service_type_id'  => $request->service_type,
                 'diesel'           => $request->filled('diesel') ? 1 : 0,
                 'polish'           => $request->filled('polish') ? 1 : 0,
+                'vaccum'           => $request->filled('vaccum') ? 1 : 0,
                 'charges'          => $charges,
                 'discount'         => $discount,
                 'discount_type'    => $request->discount_type,
@@ -639,7 +641,8 @@ class ServiceController extends Controller
 
             $charges = (float) $rate
                 + ($request->filled('diesel') ? (float) ($addonRates['diesel']->price ?? 0) : 0)
-                + ($request->filled('polish') ? (float) ($addonRates['polish']->price ?? 0) : 0);
+                + ($request->filled('polish') ? (float) ($addonRates['polish']->price ?? 0) : 0)
+                + ($request->filled('vaccum') ? (float) ($addonRates['vaccum']->price ?? 0) : 0);
 
             // discount_type decides how discount_value is interpreted: a fixed percentage
             // (validated against the preset list) or a direct Rs. amount.
@@ -652,6 +655,7 @@ class ServiceController extends Controller
             $service->service_type_id = $request->service_type;
             $service->diesel = $request->filled('diesel') ? 1 : 0;
             $service->polish = $request->filled('polish') ? 1 : 0;
+            $service->vaccum = $request->filled('vaccum') ? 1 : 0;
             $service->charges = $charges;
             $service->discount = $discount;
             $service->discount_type = $request->discount_type;

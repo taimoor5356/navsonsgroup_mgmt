@@ -125,6 +125,7 @@
     @php
         $diesel = 0;
         $polish = 0;
+        $vaccum = 0;
         $serviceTypeId = 0;
         $charges = 0;
         $discountType = 'amount';
@@ -152,6 +153,7 @@
             // whether the linked vehicle catalog entry resolved below.
             $diesel = $record->diesel;
             $polish = $record->polish;
+            $vaccum = $record->vaccum;
             $serviceTypeId = $record->service_type_id;
             $charges = $record->charges;
             $discountType = $record->discount_type ?? 'amount';
@@ -355,6 +357,9 @@
             </div>
             <div>
                 <input type="checkbox" name="polish" id="polish-checkbox" class="mt-1" {{ old('polish', isset($record) ? $polish : 0) == 1 ? 'checked' : '' }}> Polish
+            </div>
+            <div>
+                <input type="checkbox" name="vaccum" id="vaccum-checkbox" class="mt-1" {{ old('vaccum', isset($record) ? $vaccum : 0) == 1 ? 'checked' : '' }}> Vacuum
             </div>
         </label>
         <div class="input-group input-group-merge">
@@ -586,6 +591,7 @@
 <script>
     var dieselPrice = parseFloat("{{ (float) ($addonRates['diesel']->price ?? 0) }}");
     var polishPrice = parseFloat("{{ (float) ($addonRates['polish']->price ?? 0) }}");
+    var vaccumPrice = parseFloat("{{ (float) ($addonRates['vaccum']->price ?? 0) }}");
     var rateMatrix = @json(($rateMatrix ?? collect())->groupBy('service_type_id')->map(function ($rows) {
         return $rows->keyBy('vehicle_category_id')->map(function ($row) {
             return (float) $row->price;
@@ -1169,6 +1175,9 @@
             if ($('#polish-checkbox').is(':checked')) {
                 price += polishPrice;
             }
+            if ($('#vaccum-checkbox').is(':checked')) {
+                price += vaccumPrice;
+            }
             $('#charges').val(price.toFixed(2));
             computeDiscount();
         }
@@ -1527,7 +1536,7 @@
         });
         togglePaymentScreenshot();
 
-        $(document).on('change', '#service_type, #vehicle-category, #diesel-checkbox, #polish-checkbox', computeCharges);
+        $(document).on('change', '#service_type, #vehicle-category, #diesel-checkbox, #polish-checkbox, #vaccum-checkbox', computeCharges);
         $(document).on('change', '#discount-type', function() {
             toggleDiscountInputs();
             computeDiscount();
