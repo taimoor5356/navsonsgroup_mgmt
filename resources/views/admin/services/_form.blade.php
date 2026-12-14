@@ -1084,6 +1084,9 @@
 
                     var input = document.getElementById(target);
                     input.files = dataTransfer.files;
+                    if (window.shrinkServicePhotoInput) {
+                        window.shrinkServicePhotoInput(input);
+                    }
 
                     setLocalPreview('#' + target, URL.createObjectURL(blob));
 
@@ -1234,6 +1237,150 @@
             $('html, body').animate({ scrollTop: 0 }, 200);
         }
 
+        // Phone cameras save 4-8 MB photos, which made saving slow over mobile
+        // data. Photos are shrunk in the browser as soon as they are chosen:
+        // vehicle, person and CNIC photos to 100 KB at most; the payment
+        // screenshot only gently, so its text stays readable.
+        var PHOTO_RULES = {
+            vehicle_pic:        { maxBytes: 100 * 1024, maxSide: 1280 },
+            user_pic:           { maxBytes: 100 * 1024, maxSide: 1280 },
+            cnic_pic:           { maxBytes: 100 * 1024, maxSide: 1280 },
+            payment_screenshot: { maxBytes: 600 * 1024, maxSide: 1600 }
+        };
+        var shrinkCache = new WeakMap();
+
+        function loadImage(file) {
+            if (window.createImageBitmap) {
+                return createImageBitmap(file, { imageOrientation: 'from-image' })
+                    .catch(function () { return createImageBitmap(file); });
+            }
+            return new Promise(function (resolve, reject) {
+                var img = new Image();
+                img.onload = function () { resolve(img); };
+                img.onerror = reject;
+                img.src = URL.createObjectURL(file);
+            });
+        }
+
+        function encodeJpeg(img, side, quality) {
+            var scale = Math.min(1, side / Math.max(img.width, img.height));
+            var canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.round(img.width * scale));
+            canvas.height = Math.max(1, Math.round(img.height * scale));
+            var ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#fff'; // white behind transparent PNGs
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            return new Promise(function (resolve) { canvas.toBlob(resolve, 'image/jpeg', quality); });
+        }
+
+        // Lower the quality, then the size, until the photo fits rule.maxBytes.
+        function shrinkToRule(file, rule) {
+            if (!file || !file.type || file.type.indexOf('image/') !== 0 || file.size <= rule.maxBytes) {
+                return Promise.resolve(file);
+            }
+            return loadImage(file).then(function (img) {
+                var qualities = [0.8, 0.7, 0.6, 0.5, 0.4];
+                var best = null;
+                function attempt(side, qi) {
+                    return encodeJpeg(img, side, qualities[qi]).then(function (blob) {
+                        if (blob && (!best || blob.size < best.size)) {
+                            best = blob;
+                        }
+                        if (blob && blob.size <= rule.maxBytes) {
+                            return blob;
+                        }
+                        if (qi + 1 < qualities.length) {
+                            return attempt(side, qi + 1);
+                        }
+                        if (side > 320) {
+                            return attempt(Math.round(side * 0.75), 0);
+                        }
+                        return best; // smallest we could make
+                    });
+                }
+                return attempt(Math.min(rule.maxSide, Math.max(img.width, img.height)), 0);
+            }).then(function (blob) {
+                if (!blob || blob.size >= file.size) {
+                    return file;
+                }
+                var name = (file.name || 'photo').replace(/\.[^.]+$/, '') + '.jpg';
+                return new File([blob], name, { type: 'image/jpeg' });
+            }).catch(function () {
+                return file; // a format this browser cannot draw: the server shrinks it instead
+            });
+        }
+
+        function shrinkCached(file, rule) {
+            if (!shrinkCache.has(file)) {
+                shrinkCache.set(file, shrinkToRule(file, rule).then(function (small) {
+                    shrinkCache.set(small, Promise.resolve(small));
+                    return small;
+                }));
+            }
+            return shrinkCache.get(file);
+        }
+
+        function formatKb(bytes) {
+            return Math.max(1, Math.round(bytes / 1024)) + ' KB';
+        }
+
+        // Shrink the photo in a file input right away and put the small file
+        // back into the input, so pressing Save uploads only small files.
+        function shrinkInput(input) {
+            var rule = input && PHOTO_RULES[input.name];
+            var file = input && input.files && input.files[0];
+            var $note = $(input).closest('.mb-3').find('.photo-size-note');
+            if (!$note.length) {
+                $note = $('<small class="photo-size-note text-muted d-block mt-1"></small>');
+                $(input).closest('.mb-3').append($note);
+            }
+            if (!rule || !file) {
+                $note.text('');
+                return Promise.resolve();
+            }
+            if (file.size <= rule.maxBytes) {
+                $note.text('Photo size: ' + formatKb(file.size));
+                return Promise.resolve();
+            }
+            $note.text('Reducing photo size...');
+            return shrinkCached(file, rule).then(function (small) {
+                // Ignore if another photo was picked meanwhile.
+                if (!input.files || input.files[0] !== file) {
+                    return;
+                }
+                if (small !== file && window.DataTransfer) {
+                    try {
+                        var dt = new DataTransfer();
+                        dt.items.add(small);
+                        input.files = dt.files;
+                    } catch (e) { /* old browser: the upload step uses the small file anyway */ }
+                }
+                $note.text(small !== file
+                    ? 'Photo reduced from ' + formatKb(file.size) + ' to ' + formatKb(small.size)
+                    : 'Photo size: ' + formatKb(file.size));
+            });
+        }
+        $(document).on('change', 'input[type="file"][name="vehicle_pic"], input[type="file"][name="user_pic"], input[type="file"][name="cnic_pic"], input[type="file"][name="payment_screenshot"]', function () {
+            shrinkInput(this);
+        });
+        window.shrinkServicePhotoInput = shrinkInput; // used by the in-page camera
+
+        function buildServiceFormData(form) {
+            var fd = new FormData(form);
+            var jobs = Object.keys(PHOTO_RULES).map(function (field) {
+                var input = form.querySelector('input[type="file"][name="' + field + '"]');
+                var file = input && input.files && input.files[0];
+                if (!file) {
+                    return Promise.resolve();
+                }
+                return shrinkCached(file, PHOTO_RULES[field]).then(function (small) {
+                    fd.set(field, small, small.name);
+                });
+            });
+            return Promise.all(jobs).then(function () { return fd; });
+        }
+
         $(document).on('submit', '#service-form', function(e) {
             e.preventDefault();
 
@@ -1243,40 +1390,71 @@
                 return;
             }
             var originalBtnText = $submitBtn.text();
+            var restoreButton = function () { $submitBtn.prop('disabled', false).text(originalBtnText); };
 
             clearFieldErrors();
-            $submitBtn.prop('disabled', true).text('Saving...');
+            $submitBtn.prop('disabled', true).text('Preparing photos...');
 
-            $.ajax({
-                url: $form.attr('action'),
-                method: 'POST',
-                data: new FormData($form[0]),
-                processData: false,
-                contentType: false,
-                headers: { 'Accept': 'application/json' },
-                success: function(response) {
-                    $submitBtn.prop('disabled', false).text(originalBtnText);
-                    showFormSuccess(response.message || 'Saved successfully');
+            buildServiceFormData($form[0]).then(function (formData) {
+                $submitBtn.text('Saving...');
+                $.ajax({
+                    url: $form.attr('action'),
+                    method: 'POST',
+                    data: formData,
+                    processData: false,
+                    contentType: false,
+                    headers: { 'Accept': 'application/json' },
+                    // Never leave staff staring at "Saving..." forever.
+                    timeout: 120000,
+                    xhr: function () {
+                        var xhr = $.ajaxSettings.xhr();
+                        if (xhr.upload) {
+                            xhr.upload.addEventListener('progress', function (ev) {
+                                if (ev.lengthComputable && ev.total > 200 * 1024) {
+                                    var pct = Math.round(ev.loaded / ev.total * 100);
+                                    $submitBtn.text(pct < 100 ? 'Uploading ' + pct + '%...' : 'Saving...');
+                                }
+                            });
+                        }
+                        return xhr;
+                    },
+                    success: function(response) {
+                        restoreButton();
+                        showFormSuccess(response.message || 'Saved successfully');
 
-                    if ($form.data('mode') === 'create') {
-                        $form[0].reset();
-                        $('.hidden-input').attr('readonly', true);
-                        $('#vehicle-brand-id, #vehicle-id, #customer-address-id').val('');
-                        $('#current-user-id').val('');
-                        $('#allow-duplicate-phone-wrapper').addClass('d-none');
-                        $('#phone-duplicate-warning').addClass('d-none');
-                        $('.existing-pic-preview').remove();
-                        setPlateStatus();
-                        toggleDiscountInputs();
-                        computeCharges();
-                        togglePaymentScreenshot();
+                        if ($form.data('mode') === 'create') {
+                            $form[0].reset();
+                            $('.hidden-input').attr('readonly', true);
+                            $('#vehicle-brand-id, #vehicle-id, #customer-address-id').val('');
+                            $('#current-user-id').val('');
+                            $('#allow-duplicate-phone-wrapper').addClass('d-none');
+                            $('#phone-duplicate-warning').addClass('d-none');
+                            $('.existing-pic-preview').remove();
+                            $('.photo-size-note').text('');
+                            setPlateStatus();
+                            toggleDiscountInputs();
+                            computeCharges();
+                            togglePaymentScreenshot();
+                        }
+                    },
+                    error: function(xhr, textStatus) {
+                        restoreButton();
+                        if (textStatus === 'timeout') {
+                            showFormErrors(null, 'Saving took too long and was stopped. Check the internet connection and try again. The entry was not confirmed, so check the services list before re-submitting.');
+                            return;
+                        }
+                        if (xhr.status === 0) {
+                            showFormErrors(null, 'Could not reach the server. Check the internet connection and try again.');
+                            return;
+                        }
+                        if (xhr.status === 413) {
+                            showFormErrors(null, 'The photos are too large to upload. Please choose smaller photos.');
+                            return;
+                        }
+                        var response = xhr.responseJSON;
+                        showFormErrors(response && response.errors, response && response.message);
                     }
-                },
-                error: function(xhr) {
-                    $submitBtn.prop('disabled', false).text(originalBtnText);
-                    var response = xhr.responseJSON;
-                    showFormErrors(response && response.errors, response && response.message);
-                }
+                });
             });
         });
 

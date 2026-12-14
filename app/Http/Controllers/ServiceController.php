@@ -21,9 +21,14 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
+use Illuminate\Support\Str;
+use App\Support\ImageShrinker;
 
 class ServiceController extends Controller
 {
+    /** Vehicle, person and CNIC photos are kept at or under this size. */
+    public const PHOTO_MAX_KB = 100;
+
     public function datatables($request, $records, $trashed = null)
     {
         $records = $records['records'];
@@ -255,9 +260,9 @@ class ServiceController extends Controller
             'color'                       => 'nullable|string|max:32',
             'model_year'                  => 'nullable|string|max:8',
             'cnic_number'                 => 'nullable|string|max:20',
-            'vehicle_pic'                 => 'nullable|image|mimes:jpeg,png,jpg|max:2048',
-            'user_pic'                    => 'nullable|image|mimes:jpeg,png,jpg|max:2048',
-            'cnic_pic'                    => 'nullable|image|mimes:jpeg,png,jpg|max:2048',
+            'vehicle_pic'                 => 'nullable|image|mimes:jpeg,png,jpg,webp|max:20480',
+            'user_pic'                    => 'nullable|image|mimes:jpeg,png,jpg,webp|max:20480',
+            'cnic_pic'                    => 'nullable|image|mimes:jpeg,png,jpg,webp|max:20480',
             'payment_screenshot'          => $this->paymentScreenshotRule($request, null),
         ], [
             'customer_phone.digits' => 'Phone number must be exactly 11 digits.',
@@ -288,9 +293,9 @@ class ServiceController extends Controller
 
             // Uploaded photos: keep whatever was already on file for this registration
             // unless a new file was actually submitted.
-            $vehiclePicPath = $this->resolveUploadedPath($request, 'vehicle_pic', $userRegisteredVehicle?->vehicle_pic, 'user_vehicles/vehicle_pics');
-            $userPicPath = $this->resolveUploadedPath($request, 'user_pic', $userRegisteredVehicle?->user_pic, 'user_vehicles/user_pics');
-            $cnicPicPath = $this->resolveUploadedPath($request, 'cnic_pic', $userRegisteredVehicle?->cnic_pic, 'user_vehicles/cnic_pics');
+            $vehiclePicPath = $this->resolveUploadedPath($request, 'vehicle_pic', $userRegisteredVehicle?->vehicle_pic, 'user_vehicles/vehicle_pics', self::PHOTO_MAX_KB);
+            $userPicPath = $this->resolveUploadedPath($request, 'user_pic', $userRegisteredVehicle?->user_pic, 'user_vehicles/user_pics', self::PHOTO_MAX_KB);
+            $cnicPicPath = $this->resolveUploadedPath($request, 'cnic_pic', $userRegisteredVehicle?->cnic_pic, 'user_vehicles/cnic_pics', self::PHOTO_MAX_KB);
 
             // ========================
             // Step 1: Handle Vehicle Brand
@@ -537,9 +542,9 @@ class ServiceController extends Controller
             'color'                       => 'nullable|string|max:32',
             'model_year'                  => 'nullable|string|max:8',
             'cnic_number'                 => 'nullable|string|max:20',
-            'vehicle_pic'                 => 'nullable|image|mimes:jpeg,png,jpg|max:2048',
-            'user_pic'                    => 'nullable|image|mimes:jpeg,png,jpg|max:2048',
-            'cnic_pic'                    => 'nullable|image|mimes:jpeg,png,jpg|max:2048',
+            'vehicle_pic'                 => 'nullable|image|mimes:jpeg,png,jpg,webp|max:20480',
+            'user_pic'                    => 'nullable|image|mimes:jpeg,png,jpg,webp|max:20480',
+            'cnic_pic'                    => 'nullable|image|mimes:jpeg,png,jpg,webp|max:20480',
             'payment_screenshot'          => $this->paymentScreenshotRule($request, $service),
         ], [
             'customer_phone.digits' => 'Phone number must be exactly 11 digits.',
@@ -573,9 +578,9 @@ class ServiceController extends Controller
         try {
             // Uploaded photos: keep whatever was already on file for this registration
             // unless a new file was actually submitted.
-            $vehiclePicPath = $this->resolveUploadedPath($request, 'vehicle_pic', $userRegisteredVehicle?->vehicle_pic, 'user_vehicles/vehicle_pics');
-            $userPicPath = $this->resolveUploadedPath($request, 'user_pic', $userRegisteredVehicle?->user_pic, 'user_vehicles/user_pics');
-            $cnicPicPath = $this->resolveUploadedPath($request, 'cnic_pic', $userRegisteredVehicle?->cnic_pic, 'user_vehicles/cnic_pics');
+            $vehiclePicPath = $this->resolveUploadedPath($request, 'vehicle_pic', $userRegisteredVehicle?->vehicle_pic, 'user_vehicles/vehicle_pics', self::PHOTO_MAX_KB);
+            $userPicPath = $this->resolveUploadedPath($request, 'user_pic', $userRegisteredVehicle?->user_pic, 'user_vehicles/user_pics', self::PHOTO_MAX_KB);
+            $cnicPicPath = $this->resolveUploadedPath($request, 'cnic_pic', $userRegisteredVehicle?->cnic_pic, 'user_vehicles/cnic_pics', self::PHOTO_MAX_KB);
 
             // Resolve the vehicle brand/model catalog rows first — charges now depend on
             // the vehicle's category, so this must happen before the money computation.
@@ -890,13 +895,24 @@ class ServiceController extends Controller
      * path is returned unchanged — editing a service must never blank out a photo that
      * was already on file just because the field was left empty on this submission.
      */
-    private function resolveUploadedPath(Request $request, string $field, ?string $existingPath, string $directory)
+    private function resolveUploadedPath(Request $request, string $field, ?string $existingPath, string $directory, ?int $maxKb = null)
     {
         if ($request->hasFile($field)) {
             if ($existingPath) {
                 Storage::disk('public')->delete($existingPath);
             }
-            return $request->file($field)->store($directory, 'public');
+            $file = $request->file($field);
+            // Photos: store a JPEG of at most $maxKb (the browser normally
+            // shrinks them already; this catches anything that arrives large).
+            if ($maxKb && $file->getSize() > $maxKb * 1024) {
+                $jpeg = ImageShrinker::toJpeg($file, $maxKb * 1024);
+                if ($jpeg !== null) {
+                    $path = $directory . '/' . Str::random(40) . '.jpg';
+                    Storage::disk('public')->put($path, $jpeg);
+                    return $path;
+                }
+            }
+            return $file->store($directory, 'public');
         }
 
         return $existingPath;
