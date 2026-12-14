@@ -124,19 +124,20 @@ class VehicleController extends Controller
 
             if (isset($vehicleExists)) {
                 $pendingAmount = $vehicleExists->services->sum('charges');
-                $exists = Service::where('user_vehicle_id', $vehicleExists->id)
+                $recent = Service::where('user_vehicle_id', $vehicleExists->id)
                     ->where('created_at', '>=', Carbon::now()->subDay())
-                    ->exists();
+                    ->latest('created_at')
+                    ->first();
 
-                if ($exists) {
-                    // Vehicle was serviced in the last 24 hours: still return the
-                    // record so the form fills in, but flag it for a warning.
+                if ($recent) {
+                    // Serviced in the last 24 hours: the form shows the record but
+                    // will not save a new service (the store action refuses too).
                     return response()->json([
                         'status' => false,
                         'data' => $vehicleExists,
                         'pending_amount' => $pendingAmount,
                         'msg' => 'already_serviced',
-                        'message' => 'This car got serviced in last 24hrs, Please re-check the entries'
+                        'message' => \App\Http\Controllers\ServiceController::servicedRecentlyMessage($recent),
                     ]);
                 }
                 $data = [

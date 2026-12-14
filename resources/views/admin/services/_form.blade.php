@@ -215,6 +215,7 @@
             </a>
         </div>
         <div class="small d-none mb-1" id="plate-ocr-status"></div>
+        <div class="alert alert-danger py-2 px-3 small d-none mb-1" id="recent-service-warning" role="alert"></div>
         <div class="small d-none mb-1" id="plate-suggestions"></div>
         <div class="small d-none mb-1" id="plate-debug-wrap">
             <a href="#" id="plate-debug-toggle">What did the scanner see?</a>
@@ -1249,17 +1250,50 @@
         };
         var shrinkCache = new WeakMap();
 
-        function loadImage(file) {
-            if (window.createImageBitmap) {
-                return createImageBitmap(file, { imageOrientation: 'from-image' })
-                    .catch(function () { return createImageBitmap(file); });
-            }
+        // Decode a photo. Some phone browsers (older iPhones/Android) refuse
+        // createImageBitmap for files, so fall back to a plain <img>, which
+        // every browser can decode (and which applies the EXIF rotation).
+        function loadImageElement(file) {
             return new Promise(function (resolve, reject) {
+                var url = URL.createObjectURL(file);
                 var img = new Image();
-                img.onload = function () { resolve(img); };
-                img.onerror = reject;
-                img.src = URL.createObjectURL(file);
+                img.onload = function () {
+                    URL.revokeObjectURL(url);
+                    resolve({ source: img, width: img.naturalWidth, height: img.naturalHeight });
+                };
+                img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('cannot decode')); };
+                img.src = url;
             });
+        }
+        function loadImage(file) {
+            if (!window.createImageBitmap) {
+                return loadImageElement(file);
+            }
+            return createImageBitmap(file, { imageOrientation: 'from-image' })
+                .catch(function () { return createImageBitmap(file); })
+                .then(function (bmp) { return { source: bmp, width: bmp.width, height: bmp.height }; })
+                .catch(function () { return loadImageElement(file); });
+        }
+
+        function canvasToJpeg(canvas, quality) {
+            return new Promise(function (resolve) {
+                if (canvas.toBlob) {
+                    canvas.toBlob(function (blob) { resolve(blob || dataUrlToBlob(canvas.toDataURL('image/jpeg', quality))); }, 'image/jpeg', quality);
+                } else {
+                    resolve(dataUrlToBlob(canvas.toDataURL('image/jpeg', quality)));
+                }
+            });
+        }
+        function dataUrlToBlob(dataUrl) {
+            try {
+                var parts = dataUrl.split(',');
+                var bin = atob(parts[1]);
+                var bytes = new Uint8Array(bin.length);
+                for (var i = 0; i < bin.length; i++) { bytes[i] = bin.charCodeAt(i); }
+                return new Blob([bytes], { type: 'image/jpeg' });
+            } catch (e) {
+                return null;
+            }
         }
 
         function encodeJpeg(img, side, quality) {
@@ -1270,8 +1304,8 @@
             var ctx = canvas.getContext('2d');
             ctx.fillStyle = '#fff'; // white behind transparent PNGs
             ctx.fillRect(0, 0, canvas.width, canvas.height);
-            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-            return new Promise(function (resolve) { canvas.toBlob(resolve, 'image/jpeg', quality); });
+            ctx.drawImage(img.source, 0, 0, canvas.width, canvas.height);
+            return canvasToJpeg(canvas, quality);
         }
 
         // Lower the quality, then the size, until the photo fits rule.maxBytes.
@@ -1311,9 +1345,15 @@
             });
         }
 
+        // Never wait more than 15 s for one photo: send it as is and let the
+        // server shrink it.
+        function withTimeout(promise, ms, fallback) {
+            return Promise.race([promise, new Promise(function (resolve) { setTimeout(function () { resolve(fallback); }, ms); })]);
+        }
+
         function shrinkCached(file, rule) {
             if (!shrinkCache.has(file)) {
-                shrinkCache.set(file, shrinkToRule(file, rule).then(function (small) {
+                shrinkCache.set(file, withTimeout(shrinkToRule(file, rule), 15000, file).then(function (small) {
                     shrinkCache.set(small, Promise.resolve(small));
                     return small;
                 }));
@@ -1358,7 +1398,7 @@
                 }
                 $note.text(small !== file
                     ? 'Photo reduced from ' + formatKb(file.size) + ' to ' + formatKb(small.size)
-                    : 'Photo size: ' + formatKb(file.size));
+                    : 'Photo size: ' + formatKb(file.size) + ' (could not be reduced on this phone; the server will reduce it)');
             });
         }
         $(document).on('change', 'input[type="file"][name="vehicle_pic"], input[type="file"][name="user_pic"], input[type="file"][name="cnic_pic"], input[type="file"][name="payment_screenshot"]', function () {
@@ -1393,6 +1433,10 @@
             var restoreButton = function () { $submitBtn.prop('disabled', false).text(originalBtnText); };
 
             clearFieldErrors();
+            if ($form.data('mode') === 'create' && recentServiceMessage) {
+                showFormErrors({ vehicle_registration_number: [recentServiceMessage] });
+                return;
+            }
             $submitBtn.prop('disabled', true).text('Preparing photos...');
 
             buildServiceFormData($form[0]).then(function (formData) {
@@ -1431,6 +1475,7 @@
                             $('#phone-duplicate-warning').addClass('d-none');
                             $('.existing-pic-preview').remove();
                             $('.photo-size-note').text('');
+                            setRecentServiceWarning(null);
                             setPlateStatus();
                             toggleDiscountInputs();
                             computeCharges();
@@ -1575,12 +1620,11 @@
                                 : ' — not registered yet, please fill in the details. Please verify the number.'));
                         }
 
+                        // Serviced in the last 24 hours: show it and refuse to save a new
+                        // service (the server refuses too). Fields stay enabled so the
+                        // record can still be read.
+                        setRecentServiceWarning(alreadyServiced ? response.message : null);
                         if (alreadyServiced) {
-                            // Just a heads-up (e.g. a legitimate second visit same day) —
-                            // do NOT disable fields here: disabled inputs are dropped entirely
-                            // from the FormData submission, which previously made a real
-                            // resubmission fail with several unrelated "field is required"
-                            // errors once this warning had fired.
                             alert(response.message);
                         }
                         resetSearchButton();
@@ -1646,7 +1690,16 @@
         // Typing by hand makes any earlier "Detected ..." message stale.
         $(document).on('input', '#vehicle-registration-number', function () {
             setPlateStatus();
+            setRecentServiceWarning(null); // re-checked when the number is searched
         });
+
+        // Set by the registration search when the vehicle had a service in the
+        // last 24 hours; a new service cannot be saved for it.
+        var recentServiceMessage = null;
+        function setRecentServiceWarning(message) {
+            recentServiceMessage = message || null;
+            $('#recent-service-warning').text(recentServiceMessage || '').toggleClass('d-none', !recentServiceMessage);
+        }
         $(document).on("keyup", "#vehicle-registration-number", function() {
             $(this).val($(this).val().replace(/ /g, "-"));
         });

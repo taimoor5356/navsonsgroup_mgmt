@@ -21,6 +21,17 @@ class ImageShrinker
         if (!function_exists('imagecreatefromstring')) {
             return null;
         }
+        // Decoding needs ~5 bytes per pixel; a 48 MP photo would exceed a
+        // typical 128 MB limit and kill the request. Raise the limit for this
+        // request if allowed, otherwise keep the original file.
+        $size = @getimagesize($file->getRealPath());
+        if (!$size) {
+            return null;
+        }
+        $needed = (int) ($size[0] * $size[1] * 5 * 1.5) + memory_get_usage();
+        if (!self::ensureMemory($needed)) {
+            return null;
+        }
         $data = @file_get_contents($file->getRealPath());
         $source = $data !== false ? @imagecreatefromstring($data) : false;
         if (!$source) {
@@ -66,6 +77,32 @@ class ImageShrinker
 
         imagedestroy($source);
         return $best;
+    }
+
+    private static function ensureMemory(int $bytes): bool
+    {
+        $limit = self::toBytes((string) ini_get('memory_limit'));
+        if ($limit <= 0 || $bytes <= $limit) {
+            return true; // unlimited, or enough already
+        }
+        $wanted = (int) ceil($bytes / 1048576) . 'M';
+        return @ini_set('memory_limit', $wanted) !== false
+            && self::toBytes((string) ini_get('memory_limit')) >= $bytes;
+    }
+
+    private static function toBytes(string $value): int
+    {
+        $value = trim($value);
+        if ($value === '' || $value === '-1') {
+            return -1;
+        }
+        $number = (int) $value;
+        switch (strtolower(substr($value, -1))) {
+            case 'g': return $number * 1073741824;
+            case 'm': return $number * 1048576;
+            case 'k': return $number * 1024;
+            default:  return $number;
+        }
     }
 
     /** Phone photos are often stored sideways with an EXIF "rotate" flag. */

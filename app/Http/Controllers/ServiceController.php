@@ -269,6 +269,12 @@ class ServiceController extends Controller
             'payment_screenshot.required' => 'Upload the payment screenshot for online payments (JazzCash, EasyPaisa, bank transfer).',
         ]);
 
+        // A vehicle can only get one service in 24 hours.
+        if ($recent = $this->serviceWithin24Hours($request->vehicle_registration_number)) {
+            $message = $this->servicedRecentlyMessage($recent);
+            return $this->jsonOrRedirectError($request, $message, ['vehicle_registration_number' => [$message]]);
+        }
+
         $phone = preg_replace('/\D/', '', $request->customer_phone);
         // If the registration-number search already matched an existing customer,
         // their own phone number legitimately "already exists" — exclude them from
@@ -875,6 +881,37 @@ class ServiceController extends Controller
                 $fail('The discount amount must be a valid positive number.');
             }
         };
+    }
+
+    /**
+     * The vehicle's latest service if it was in the last 24 hours, else null.
+     * Matches the registration number the same way the search does (case,
+     * dashes and spaces ignored).
+     */
+    public static function serviceWithin24Hours(?string $registrationNumber): ?Service
+    {
+        $regNo = strtolower(trim((string) $registrationNumber));
+        $compact = preg_replace('/[^a-z0-9]/', '', $regNo);
+        if ($compact === '') {
+            return null;
+        }
+        $vehicleIds = UserVehicle::where('registration_number', $regNo)
+            ->orWhereRaw("REPLACE(REPLACE(REPLACE(registration_number, '-', ''), ' ', ''), '.', '') = ?", [$compact])
+            ->pluck('id');
+        if ($vehicleIds->isEmpty()) {
+            return null;
+        }
+        return Service::whereIn('user_vehicle_id', $vehicleIds)
+            ->where('created_at', '>=', Carbon::now()->subDay())
+            ->latest('created_at')
+            ->first();
+    }
+
+    public static function servicedRecentlyMessage(Service $service): string
+    {
+        $at = Carbon::parse($service->created_at);
+        return 'This vehicle was already serviced on ' . $at->format('d M, h:i A')
+            . ' (less than 24 hours ago). It can be added again after ' . $at->copy()->addDay()->format('d M, h:i A') . '.';
     }
 
     /**
