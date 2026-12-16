@@ -95,7 +95,7 @@
               <div class="app-brand justify-content-center">
                 <a href="#" class="app-brand-link gap-2">
                   
-                  <span class="app-brand-text text-body text-center fw-bolder fs-4">Navsons Group <br>Management System <br></span>
+                  <span class="app-brand-text text-body text-center fw-bolder fs-4">Hydroblast <br>Management System <br></span>
                 </a>
               </div>
               <!-- /Logo -->
